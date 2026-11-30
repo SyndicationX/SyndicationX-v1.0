@@ -1,6 +1,10 @@
 import { runPool } from "@/common/hooks/useCachedResource"
+import { isPlatformAdmin } from "@/common/auth/roleUtils"
 import { fetchContacts } from "../contacts/api/contactsApi"
-import { fetchMyFeedback } from "@/modules/feedback/api/feedbackApi"
+import {
+  fetchFeedbackPage,
+  fetchMyFeedback,
+} from "@/modules/feedback/api/feedbackApi"
 import {
   fetchDealInvestorClasses,
   fetchDealInvestors,
@@ -23,21 +27,45 @@ export interface SyndicationDashboardSummary {
   totalDistributionsDisplay: string
   totalCommittedDisplay: string
   contactsCount: number
-  /** Feedback items submitted by the signed-in user. */
+  /**
+   * Platform admin: feedback from the selected organization.
+   * Everyone else: feedback the signed-in user submitted.
+   */
   reviewsCount: number
+}
+
+async function reviewsCountForDashboard(
+  participantDeals: boolean,
+): Promise<number> {
+  if (!participantDeals && isPlatformAdmin()) {
+    try {
+      const page = await fetchFeedbackPage({
+        admin: true,
+        page: 1,
+        pageSize: 1,
+        search: "",
+        sort: null,
+      })
+      return page.total
+    } catch {
+      return 0
+    }
+  }
+  const feedback = await fetchMyFeedback()
+  return feedback.ok ? feedback.items.length : 0
 }
 
 async function loadDashboardSummaryForDealList(
   listOptions: { includeParticipantDeals?: boolean } | undefined,
 ): Promise<SyndicationDashboardSummary> {
-  const [list, contacts, feedback] = await Promise.all([
+  const participantDeals = listOptions?.includeParticipantDeals === true
+  const [list, contacts, reviewsCount] = await Promise.all([
     fetchDealsList(listOptions),
     fetchContacts({ lean: true }),
-    fetchMyFeedback(),
+    reviewsCountForDashboard(participantDeals),
   ])
 
   const contactsCount = contacts.length
-  const reviewsCount = feedback.ok ? feedback.items.length : 0
 
   if (list.length === 0) {
     return {

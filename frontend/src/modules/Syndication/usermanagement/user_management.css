@@ -1710,7 +1710,14 @@ td.um_td_memberships:not(.um_td_role) {
   color: var(--portal-text, #0f172a);
 }
 
-.um_member_remove_confirm_input {
+.um_member_remove_confirm_field label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.um_member_remove_confirm_input,
+.um_member_remove_select {
   width: 100%;
   box-sizing: border-box;
   min-height: 2.5rem;
@@ -1763,7 +1770,8 @@ td.um_td_memberships:not(.um_td_role) {
   color: #fdba74;
 }
 
-:root[data-theme="dark"] .um_member_remove_confirm_input {
+:root[data-theme="dark"] .um_member_remove_confirm_input,
+:root[data-theme="dark"] .um_member_remove_select {
   background: var(--portal-surface, #0f172a);
   color: var(--portal-text, #f1f5f9);
 }

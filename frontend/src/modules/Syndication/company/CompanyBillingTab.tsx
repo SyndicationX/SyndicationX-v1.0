@@ -169,7 +169,7 @@ function repeatingDealPriceNote(params: {
 }
 
 type DealTier = {
-  id: "starter" | "running" | "growth";
+  id: "starter" | "running" | "growth" | "scale" | "enterprise";
   name: string;
   dealSize: string;
   companyUsers: number;
@@ -222,6 +222,34 @@ const PRICE_ENV_HINT: Record<
     "10plus": {
       monthly: "GROWTH_10_PLUS_MONTH_PRICING",
       annual: "GROWTH_10_PLUS_YEARLY_PRICING",
+    },
+  },
+  scale: {
+    "5": {
+      monthly: "SCALE_5_MONTH_PRICING",
+      annual: "SCALE_5_YEARLY_PRICING",
+    },
+    "10": {
+      monthly: "SCALE_10_MONTH_PRICING",
+      annual: "SCALE_10_YEARLY_PRICING",
+    },
+    "10plus": {
+      monthly: "SCALE_10_PLUS_MONTH_PRICING",
+      annual: "SCALE_10_PLUS_YEARLY_PRICING",
+    },
+  },
+  enterprise: {
+    "5": {
+      monthly: "ENTERPRISE_5_MONTH_PRICING",
+      annual: "ENTERPRISE_5_YEARLY_PRICING",
+    },
+    "10": {
+      monthly: "ENTERPRISE_10_MONTH_PRICING",
+      annual: "ENTERPRISE_10_YEARLY_PRICING",
+    },
+    "10plus": {
+      monthly: "ENTERPRISE_10_PLUS_MONTH_PRICING",
+      annual: "ENTERPRISE_10_PLUS_YEARLY_PRICING",
     },
   },
 };
@@ -280,6 +308,32 @@ const DEAL_TIERS: DealTier[] = [
       "10plus": { monthly: 289, annual: 2890 },
     },
   },
+  {
+    id: "scale",
+    name: "Scale",
+    dealSize: "Up to $25M deal",
+    companyUsers: 4,
+    featured: false,
+    enabled: false,
+    prices: {
+      "5": { monthly: 399, annual: 3990 },
+      "10": { monthly: 419, annual: 4190 },
+      "10plus": { monthly: 439, annual: 4390 },
+    },
+  },
+  {
+    id: "enterprise",
+    name: "Enterprise",
+    dealSize: "Up to $50M deal",
+    companyUsers: 5,
+    featured: false,
+    enabled: false,
+    prices: {
+      "5": { monthly: 599, annual: 5990 },
+      "10": { monthly: 619, annual: 6190 },
+      "10plus": { monthly: 639, annual: 6390 },
+    },
+  },
 ];
 
 const CO_SPONSOR_OPTIONS: readonly { id: SeatBand; label: string }[] = [
@@ -313,6 +367,8 @@ const CO_GP_MONTHLY_WAS: Record<DealTier["id"], readonly number[]> = {
   starter: [490, 490, 490, 490, 490, 515, 540, 540, 540, 540, 565, 590],
   running: [649, 649, 649, 649, 649, 674, 699, 724, 724, 724, 749, 774],
   growth: [749, 749, 749, 749, 749, 774, 799, 799, 799, 799, 824, 849],
+  scale: [399, 399, 399, 399, 399, 419, 419, 419, 419, 419, 439, 439],
+  enterprise: [599, 599, 599, 599, 599, 619, 619, 619, 619, 619, 639, 639],
 };
 
 /** Previous annual price by co-sponsor count 1–12. Shown struck through. */
@@ -320,6 +376,8 @@ const CO_GP_ANNUAL_WAS: Record<DealTier["id"], readonly number[]> = {
   starter: [4900, 4900, 4900, 4900, 4900, 5150, 5400, 5400, 5400, 5400, 5650, 5900],
   running: [6490, 6490, 6490, 6490, 6490, 6740, 6990, 6990, 6990, 6990, 7490, 7740],
   growth: [7490, 7490, 7490, 7490, 7490, 7740, 7990, 7990, 7990, 7990, 8240, 8490],
+  scale: [3990, 3990, 3990, 3990, 3990, 4190, 4190, 4190, 4190, 4190, 4390, 4390],
+  enterprise: [5990, 5990, 5990, 5990, 5990, 6190, 6190, 6190, 6190, 6190, 6390, 6390],
 };
 
 /** Monthly price by co-sponsor count 1–12. Index 0 is 1 co-sponsor. */
@@ -327,6 +385,8 @@ const CO_GP_MONTHLY: Record<DealTier["id"], readonly number[]> = {
   starter: [149, 149, 149, 149, 149, 159, 169, 169, 169, 169, 179, 189],
   running: [199, 199, 199, 199, 199, 209, 219, 229, 229, 229, 239, 249],
   growth: [249, 249, 249, 249, 249, 259, 269, 269, 269, 269, 279, 289],
+  scale: [399, 399, 399, 399, 399, 419, 419, 419, 419, 419, 439, 439],
+  enterprise: [599, 599, 599, 599, 599, 619, 619, 619, 619, 619, 639, 639],
 };
 
 /** Annual price by co-sponsor count 1–12. */
@@ -334,6 +394,8 @@ const CO_GP_ANNUAL: Record<DealTier["id"], readonly number[]> = {
   starter: [1490, 1490, 1490, 1490, 1490, 1590, 1690, 1690, 1690, 1690, 1790, 1890],
   running: [1990, 1990, 1990, 1990, 1990, 2090, 2190, 2190, 2190, 2190, 2390, 2490],
   growth: [2490, 2490, 2490, 2490, 2490, 2590, 2690, 2690, 2690, 2690, 2790, 2890],
+  scale: [3990, 3990, 3990, 3990, 3990, 4190, 4190, 4190, 4190, 4190, 4390, 4390],
+  enterprise: [5990, 5990, 5990, 5990, 5990, 6190, 6190, 6190, 6190, 6190, 6390, 6390],
 };
 
 function coGpsForCatalog(
@@ -628,6 +690,8 @@ function invoiceStatusClassName(status: string): string {
 
 function planTierRank(planId: string | null | undefined): number {
   const id = billingTierId(planId);
+  if (id === "enterprise") return 5;
+  if (id === "scale") return 4;
   if (id === "growth") return 3;
   if (id === "running") return 2;
   if (id === "starter") return 1;
@@ -643,10 +707,20 @@ function seatTierRank(seat: string | null | undefined): number {
 
 function billingTierId(planId: string | null | undefined): DealTier["id"] | null {
   const id = String(planId ?? "").trim().toLowerCase();
-  if (id === "starter" || id === "running" || id === "growth") return id;
+  if (
+    id === "starter" ||
+    id === "running" ||
+    id === "growth" ||
+    id === "scale" ||
+    id === "enterprise"
+  ) {
+    return id;
+  }
   if (id.startsWith("starter")) return "starter";
   if (id.startsWith("running")) return "running";
   if (id.startsWith("growth")) return "growth";
+  if (id.startsWith("scale")) return "scale";
+  if (id.startsWith("enterprise")) return "enterprise";
   return null;
 }
 
@@ -2794,7 +2868,7 @@ function BillingPricingPanel({
           <span className="cp_billing_plan_badge">Available now</span>
           <h4 className="cp_billing_plan_name">Custom</h4>
           <p className="cp_billing_plan_tagline">
-            $11M+ deals or 25+ company users
+            Above $50M or 25+ company users
           </p>
           <div className="cp_billing_plan_price">
             <span className="cp_billing_plan_price_custom">Let&apos;s talk</span>

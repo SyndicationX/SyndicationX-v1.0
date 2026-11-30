@@ -51,7 +51,7 @@
   z-index: 1;
   display: flex;
   justify-content: center;
-  width: min(24rem, calc(100vw - 20rem));
+  width: min(24rem, calc(100vw - 32rem));
   max-width: 100%;
   min-width: 0;
   pointer-events: none;
@@ -485,12 +485,17 @@
 .top_navbar_tools .company_switcher_wrap {
   display: flex;
   align-items: center;
+  flex: 0 0 10rem;
+  width: 10rem;
+  min-width: 10rem;
+  max-width: 10rem;
   margin-right: 0;
 }
 
 /* Company switcher chrome lives in company_switcher.css (matches search field tokens). */
 .top_navbar_tools .company_switcher_btn {
-  max-width: 11rem;
+  width: 100%;
+  max-width: 100%;
 }
 
 @media (max-width: 1024px) {
@@ -499,7 +504,7 @@
   }
 
   .top_navbar_center {
-    width: min(15rem, calc(100vw - 14rem));
+    width: min(15rem, calc(100vw - 26rem));
   }
 
   .top_navbar_tools {

@@ -11,6 +11,7 @@ import {
 } from "../../schema/schema.js";
 import {
   getStripeConfig,
+  customPlanFromId,
   normalizeBillingPlanId,
   normalizeBillingSeatBand,
   planAndCycleFromPriceId,
@@ -1231,56 +1232,12 @@ export async function createCompanyCheckoutSession(params: {
     };
   }
 
-  const cycle: StripeBillingCycle =
-    params.billingCycle === "annually" ||
-    params.billingCycle === "annual" ||
-    params.billingCycle === "yearly"
-      ? "annual"
-      : params.billingCycle === "monthly"
-        ? "monthly"
-        : ("" as StripeBillingCycle);
-
-  if (cycle !== "monthly" && cycle !== "annual") {
-    return {
-      ok: false,
-      status: 400,
-      message: "billingCycle must be monthly or annual.",
-    };
-  }
-
-  const rawPlan = String(params.planId ?? "").trim().toLowerCase();
-  if (rawPlan === "custom") {
-    return {
-      ok: false,
-      status: 400,
-      message:
-        "For deals over $11M or more than 25 company users, contact sales for pricing.",
-    };
-  }
-
-  const resolvedPlan = normalizeBillingPlanId(rawPlan);
-  if (!resolvedPlan) {
-    return {
-      ok: false,
-      status: 400,
-      message: 'planId must be "starter", "running", or "growth".',
-    };
-  }
-
-  const resolvedSeat =
-    normalizeBillingSeatBand(params.seatBand) ??
-    normalizeBillingSeatBand(rawPlan.includes("_") ? rawPlan.split("_")[1] : "") ??
-    "5";
-
-  const priceId = resolveStripePriceId(resolvedPlan, cycle, resolvedSeat);
-  if (!priceId) {
-    const envName = priceEnvNameFor(resolvedPlan, cycle, resolvedSeat);
-    return {
-      ok: false,
-      status: 503,
-      message: `Stripe Price is not configured for ${resolvedPlan} / ${resolvedSeat} seats (${cycle}). Set ${envName}=price_... in backend/.env.local.`,
-    };
-  }
+  const selection = resolveBillingSelection(params);
+  if (!selection.ok) return selection;
+  const resolvedPlan = selection.planId;
+  const resolvedSeat = selection.seatBand;
+  const cycle = selection.cycle;
+  const priceId = selection.priceId;
 
   let cid = normalizeCompanyId(params.companyId);
   if (!cid) {
@@ -1421,11 +1378,14 @@ export async function createCompanyCheckoutSession(params: {
         upgradeCycle,
         paidSeat,
       );
-      const nextCatalog = catalogPackagePriceCents(
-        upgradePlan,
-        upgradeCycle,
-        upgradeSeat,
-      );
+      const nextCatalog =
+        catalogPackagePriceCents(upgradePlan, upgradeCycle, upgradeSeat) ??
+        (await configuredStripePriceAmount(
+          stripe,
+          upgradePlan,
+          upgradeCycle,
+          upgradeSeat,
+        ));
       const paidOnStripe =
         currentPrice && typeof currentPrice !== "string"
           ? currentPrice.unit_amount
@@ -1733,6 +1693,19 @@ export async function createCompanyCheckoutSession(params: {
   }
 }
 
+/** Unit amount on the env Price. Used when a package has no catalog dollar amount. */
+async function configuredStripePriceAmount(
+  stripe: Stripe,
+  planId: string,
+  cycle: StripeBillingCycle,
+  seatBand: string,
+): Promise<number | null> {
+  const priceId = resolveStripePriceId(planId, cycle, seatBand);
+  if (!priceId) return null;
+  const price = await stripe.prices.retrieve(priceId);
+  return typeof price.unit_amount === "number" ? price.unit_amount : null;
+}
+
 /** Shared plan/seat/cycle validation used by Checkout + Payment Element flows. */
 function resolveBillingSelection(params: {
   planId: string;
@@ -1765,27 +1738,30 @@ function resolveBillingSelection(params: {
   }
 
   const rawPlan = String(params.planId ?? "").trim().toLowerCase();
-  if (rawPlan === "custom") {
+  const customPlan = customPlanFromId(rawPlan);
+  if (rawPlan.startsWith("custom") && !customPlan) {
     return {
       ok: false,
       status: 400,
       message:
-        "For deals over $11M or more than 25 company users, contact sales for pricing.",
+        'Custom payment needs planId "custom_starter", "custom_running", or "custom_growth".',
     };
   }
 
-  const resolvedPlan = normalizeBillingPlanId(rawPlan);
+  const resolvedPlan = customPlan?.planId ?? normalizeBillingPlanId(rawPlan);
   if (!resolvedPlan) {
     return {
       ok: false,
       status: 400,
-      message: 'planId must be "starter", "running", or "growth".',
+      message:
+        'planId must be "starter", "running", "growth", "custom_starter", "custom_running", or "custom_growth".',
     };
   }
 
   const resolvedSeat =
+    customPlan?.seatBand ??
     normalizeBillingSeatBand(params.seatBand) ??
-    normalizeBillingSeatBand(rawPlan.includes("_") ? rawPlan.split("_")[1] : "") ??
+    normalizeBillingSeatBand(rawPlan.includes("_") ? rawPlan.split("_").pop() : "") ??
     "5";
 
   const priceId = resolveStripePriceId(resolvedPlan, cycle, resolvedSeat);

@@ -650,6 +650,21 @@ export async function listPlatformVisibleContactsCached(
   return rows;
 }
 
+/** Contact row filed on this company, or a legacy row with no company created by a member. */
+function filedOnSelectedOrganizationWhere(
+  orgId: string,
+  memberIds: string[],
+): SQL {
+  const legacy =
+    memberIds.length > 0
+      ? and(
+          isNull(contact.organizationId),
+          inArray(contact.createdBy, memberIds),
+        )!
+      : sql`false`;
+  return or(eq(contact.organizationId, orgId), legacy)!;
+}
+
 function buildOrganizationContactsWhere(
   orgId: string,
   viewerUserId: string,
@@ -2107,36 +2122,11 @@ async function ensurePortalUsersHaveContactRows(): Promise<void> {
 }
 
 /**
- * Contact rows for people who belong to this company, including a row stored
- * on another company or as a platform signup.
- */
-function contactsMatchingOrganizationMembersWhere(orgId: string): SQL {
-  return sql`EXISTS (
-    SELECT 1
-    FROM users member
-    WHERE lower(btrim(member.email)) = lower(btrim(${contact.email}))
-      AND position('@' in btrim(coalesce(member.email, ''))) > 1
-      AND (
-        (
-          member.organization_id = ${orgId}::uuid
-          AND lower(btrim(member.role)) IN ('company_admin', 'company_user', 'company_member')
-        )
-        OR EXISTS (
-          SELECT 1
-          FROM user_company_membership membership
-          WHERE membership.user_id = member.id
-            AND membership.company_id = ${orgId}::uuid
-        )
-      )
-  )`;
-}
-
-/**
  * All Contacts list:
  * - **platform_admin**: every contact and every portal user when no company is
- *   selected — company members included. Customers → one organization lists
- *   that company's contacts and that company's members. An investor invited by
- *   another company is not included, even when the deal belongs here.
+ *   selected. A selected organization lists only contacts filed on that
+ *   company (plus legacy rows with no company created by a member). An
+ *   investor invited by another company is not included.
  * - Users tied to a company: contacts with **`organization_id` = viewer’s org**, plus **legacy**
  *   rows (`organization_id` null) whose `created_by` is anyone in that org.
  * - No company / org: only contacts they created themselves.
@@ -2198,16 +2188,12 @@ async function buildContactsScopeWhere(
     const orgScope = legacyMemberContacts
       ? or(eq(contact.organizationId, orgId), legacyMemberContacts)!
       : eq(contact.organizationId, orgId);
-    const memberContacts = contactsMatchingOrganizationMembersWhere(orgId);
-    const narrowedToCompanyContacts = and(
+    return and(
+      orgScope,
       excludeInvestorsInvitedByAnotherOrganizationWhere(orgId),
       excludePlatformAdminOnlyContactsWhere(),
       excludeOutsideCoSponsorContactsWhere(orgId, memberIds),
       excludeForeignContactShadowedByOrganizationWhere(orgId),
-    )!;
-    return and(
-      or(orgScope, memberContacts)!,
-      or(memberContacts, narrowedToCompanyContacts)!,
       fullOrgContactListVisibilityWhere(ctx.viewerEmailNorm),
     )!;
   }
@@ -2289,6 +2275,7 @@ async function buildContactsScopeWhere(
 
   const parts: SQL[] = [
     scopeForList,
+    filedOnSelectedOrganizationWhere(orgId, memberIds),
     visOrAssociatedForList,
     notPlatformAdminOnlyOrAssociated,
     excludeCompanyStaffFromContactsWhere(orgId),

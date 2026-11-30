@@ -77,6 +77,8 @@ export function catalogPackagePriceCents(
   const plan = normalizeBillingPlanId(planId);
   const seat = normalizeBillingSeatBand(seatBand);
   if (!plan || !seat) return null;
+  // 25+ is priced only by the Stripe Price in the env file.
+  if (seat === "25") return null;
   const annual =
     cycle === "annual" || cycle === "annually";
   const table = annual ? CATALOG_ANNUAL : CATALOG_MONTHLY;
@@ -357,7 +359,7 @@ export function includedCoGpsForSeatBand(
   const band = normalizeBillingSeatBand(seatBand);
   if (band === "5") return 5;
   if (band === "10") return 10;
-  if (band === "10plus") return null;
+  if (band === "10plus" || band === "25") return null;
   return null;
 }
 
@@ -390,6 +392,7 @@ export function coGpSeatBandNeedsUpgrade(
     "5": 1,
     "10": 2,
     "10plus": 3,
+    "25": 4,
   };
   return rank[suggested] > rank[current];
 }
@@ -404,6 +407,7 @@ export function coGpSeatBandIsUpgrade(
     "5": 1,
     "10": 2,
     "10plus": 3,
+    "25": 4,
   };
   return rank[requested] > rank[current];
 }
@@ -869,6 +873,7 @@ export async function getDealCompanyUserSnapshot(
     "5": 1,
     "10": 2,
     "10plus": 3,
+    "25": 4,
   };
   const coverageSeat = paidCoversAllCoSponsors
     ? "10plus"

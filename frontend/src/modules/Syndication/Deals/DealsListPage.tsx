@@ -28,6 +28,7 @@ import {
   readDealsSearchQuery,
 } from "@/common/deals/dealsSearchQuery"
 import { coSponsorMayOpenDeal } from "@/common/auth/coSponsorCompanyGate"
+import { getSessionOrganizationCompanyId } from "@/common/auth/sessionOrganization"
 import {
   isDealSponsorSessionUser,
   isSponsorWorkspaceInvestingViewer,
@@ -362,7 +363,11 @@ export function DealsListPage({
     useState<DealSaasPaywallDeal | null>(null)
   const [suspendAllOpen, setSuspendAllOpen] = useState(false)
   const [suspendAllIds, setSuspendAllIds] = useState<string[]>([])
-  const dealsResourceKey = `deals-page-list:v2:${dealsListContext}:${mode}`
+  const dealsOrganizationId =
+    dealsListContext === "investing"
+      ? ""
+      : (getSessionOrganizationCompanyId() ?? "")
+  const dealsResourceKey = `deals-page-list:v2:${dealsListContext}:${mode}:${dealsOrganizationId}`
   const dealsListEnabled =
     dealsListContext !== "investing" || mode === "investing"
   const [rows, setRows] = useState<DealListRow[]>(

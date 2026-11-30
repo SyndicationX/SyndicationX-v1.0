@@ -970,7 +970,35 @@ export type OfferingOverviewPatchInput = {
   offeringOverviewAssetIdsJson?: string;
   /** Investor class id for offering overview / public offering economics */
   offeringOverviewClassId?: string | null;
+  /** Deal profile SEC exemption. Lead / admin only. */
+  secType?: string;
+  /** Target close date (`YYYY-MM-DD`), or null to clear. Lead / admin only. */
+  closeDate?: string | null;
 };
+
+const OFFERING_SEC_TYPES = new Set(["506_b", "506_c", "joint_venture"]);
+
+function normalizeOfferingCloseDate(
+  raw: string | null,
+): { ok: true; value: string | null } | { ok: false; message: string } {
+  if (raw == null) return { ok: true, value: null };
+  const t = String(raw).trim();
+  if (!t) return { ok: true, value: null };
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t);
+  if (!m) return { ok: false, message: "Close date must be a valid date." };
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== mo - 1 ||
+    dt.getUTCDate() !== d
+  ) {
+    return { ok: false, message: "Close date must be a valid date." };
+  }
+  return { ok: true, value: t };
+}
 
 const OFFERING_OVERVIEW_CLASS_ID_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1051,6 +1079,18 @@ export function sanitizeOfferingOverviewPatch(
         out.offeringOverviewClassId = v;
       }
     }
+  }
+  if (patch.secType !== undefined) {
+    const v = String(patch.secType ?? "").trim();
+    if (!OFFERING_SEC_TYPES.has(v)) {
+      return { ok: false, message: "Invalid SEC type." };
+    }
+    out.secType = v;
+  }
+  if (patch.closeDate !== undefined) {
+    const n = normalizeOfferingCloseDate(patch.closeDate);
+    if (!n.ok) return n;
+    out.closeDate = n.value;
   }
   if (Object.keys(out).length === 0) {
     return { ok: false, message: "No valid fields to update." };
@@ -1151,6 +1191,8 @@ export async function updateDealOfferingOverviewById(
       ...(patch.offeringOverviewClassId !== undefined
         ? { offeringOverviewClassId: patch.offeringOverviewClassId }
         : {}),
+      ...(patch.secType !== undefined ? { secType: patch.secType } : {}),
+      ...(patch.closeDate !== undefined ? { closeDate: patch.closeDate } : {}),
     })
     .where(eq(addDealForm.id, id))
     .returning();

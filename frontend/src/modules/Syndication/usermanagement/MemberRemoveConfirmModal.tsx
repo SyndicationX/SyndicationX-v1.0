@@ -12,6 +12,8 @@ export function MemberRemoveConfirmModal({
   onClose,
   onConfirm,
   message,
+  children,
+  confirmBlocked = false,
   submitLabel = "Remove",
   busyLabel = "Removing…",
 }: {
@@ -22,6 +24,10 @@ export function MemberRemoveConfirmModal({
   onConfirm: () => void
   /** Replaces the organization-member explanation. Layout stays the same. */
   message?: ReactNode
+  /** Extra fields, such as where a sponsor's investors should move. */
+  children?: ReactNode
+  /** Keeps Remove disabled after REMOVE is typed. */
+  confirmBlocked?: boolean
   submitLabel?: string
   busyLabel?: string
 }) {
@@ -64,7 +70,7 @@ export function MemberRemoveConfirmModal({
           className="um_member_remove_body"
           onSubmit={(e) => {
             e.preventDefault()
-            if (!canConfirm || busy) return
+            if (!canConfirm || busy || confirmBlocked) return
             onConfirm()
           }}
         >
@@ -77,6 +83,7 @@ export function MemberRemoveConfirmModal({
               </>
             )}
           </p>
+          {children}
           <label className="um_field um_member_remove_confirm_field">
             <span>
               Type <strong>{REMOVE_CONFIRM_TEXT}</strong> to confirm.
@@ -110,7 +117,7 @@ export function MemberRemoveConfirmModal({
             <button
               type="submit"
               className="um_btn_danger"
-              disabled={busy || !canConfirm}
+              disabled={busy || !canConfirm || confirmBlocked}
             >
               <UserMinus size={16} strokeWidth={2} aria-hidden />
               {busy ? busyLabel : submitLabel}

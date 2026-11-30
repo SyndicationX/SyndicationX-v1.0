@@ -85,6 +85,8 @@ import { DEAL_DETAIL_TAB_QUERY_PARAM } from "../../utils/offeringDetailsSectionN
 type OfferingOverviewSectionProps = {
   detail: DealDetailApi
   onSaved?: (deal: DealDetailApi) => void
+  /** Admin (company, platform, or admin sponsor) and lead sponsor only. */
+  canEditSecTypeAndCloseDate?: boolean
 }
 
 type OverviewDraft = {
@@ -92,6 +94,8 @@ type OverviewDraft = {
   offeringVisibility: OfferingVisibilityValue
   dealName: string
   dealType: string
+  secType: string
+  closeDate: string
   selectedAssetIds: string[]
   selectedClassId: string
   classOfferingSize: string
@@ -146,6 +150,8 @@ function stateFromDetail(d: DealDetailApi): OverviewDraft {
     offeringVisibility: normalizeVisibility(d.offeringVisibility),
     dealName: d.dealName?.trim() || "",
     dealType: (d.dealType ?? "").trim(),
+    secType: d.secType?.trim() || "",
+    closeDate: closeDateForDateInput(d.closeDate),
     selectedAssetIds: [...(d.offeringOverviewAssetIds ?? [])],
     selectedClassId: d.offeringOverviewClassId?.trim() || "",
     classOfferingSize: "",
@@ -256,6 +262,8 @@ function draftEqual(a: OverviewDraft, b: OverviewDraft): boolean {
     a.offeringVisibility === b.offeringVisibility &&
     a.dealName === b.dealName &&
     a.dealType === b.dealType &&
+    a.secType === b.secType &&
+    a.closeDate === b.closeDate &&
     sortedIdsKey(a.selectedAssetIds) === sortedIdsKey(b.selectedAssetIds) &&
     a.selectedClassId === b.selectedClassId &&
     a.classOfferingSize === b.classOfferingSize &&
@@ -269,6 +277,7 @@ function draftEqual(a: OverviewDraft, b: OverviewDraft): boolean {
 export function OfferingOverviewSection({
   detail,
   onSaved,
+  canEditSecTypeAndCloseDate = false,
 }: OfferingOverviewSectionProps) {
   const navigate = useNavigate()
   const visibilityHintId = useId()
@@ -566,6 +575,12 @@ export function OfferingOverviewSection({
       focusOverviewField(`#deal-ov-oname-${detail.id}`)
       return
     }
+    if (canEditSecTypeAndCloseDate && !draft.secType.trim()) {
+      const message = "SEC type is required."
+      toast.error(message)
+      focusOverviewField(`#deal-ov-sec-${detail.id}`)
+      return
+    }
     if (assetRows.length > 0 && draft.selectedAssetIds.length === 0) {
       toast.error("Select at least one asset.")
       focusOverviewField(`#deal-ov-assets-${detail.id}`)
@@ -591,6 +606,8 @@ export function OfferingOverviewSection({
       draft.offeringVisibility === savedSnapshot.offeringVisibility &&
       draft.dealName === savedSnapshot.dealName &&
       draft.dealType === savedSnapshot.dealType &&
+      draft.secType === savedSnapshot.secType &&
+      draft.closeDate === savedSnapshot.closeDate &&
       sortedIdsKey(draft.selectedAssetIds) ===
         sortedIdsKey(savedSnapshot.selectedAssetIds)
 
@@ -652,6 +669,8 @@ export function OfferingOverviewSection({
             return
           }
         }
+        const secChanged = draft.secType !== savedSnapshot.secType
+        const closeChanged = draft.closeDate !== savedSnapshot.closeDate
         const res = await patchDealOfferingOverview(detail.id, {
           offeringStatus: draft.offeringStatus,
           offeringVisibility: draft.offeringVisibility,
@@ -659,6 +678,12 @@ export function OfferingOverviewSection({
           dealType: draft.dealType.trim(),
           offeringOverviewAssetIds: draft.selectedAssetIds,
           offeringOverviewClassId: draft.selectedClassId || null,
+          ...(canEditSecTypeAndCloseDate && secChanged
+            ? { secType: draft.secType.trim() }
+            : {}),
+          ...(canEditSecTypeAndCloseDate && closeChanged
+            ? { closeDate: draft.closeDate.trim() || null }
+            : {}),
         })
         if (!res.ok) {
           const nameErr = res.fieldErrors?.deal_name
@@ -793,6 +818,7 @@ export function OfferingOverviewSection({
     }
   }, [
     assetRows,
+    canEditSecTypeAndCloseDate,
     classes,
     detail.dealStage,
     detail.id,
@@ -846,11 +872,14 @@ export function OfferingOverviewSection({
     ? statusHintId
     : undefined
   const classFieldsDisabled = classes.length === 0
-
-  const closeDateInputValue = useMemo(
-    () => closeDateForDateInput(detail.closeDate),
-    [detail.closeDate],
-  )
+  const secAndCloseLocked = !canEditSecTypeAndCloseDate
+  const secTypeOptions = useMemo(() => {
+    const current = draft.secType.trim()
+    if (current && !SEC_TYPE_OPTIONS.some((o) => o.value === current)) {
+      return [...SEC_TYPE_OPTIONS, { value: current, label: current }]
+    }
+    return SEC_TYPE_OPTIONS
+  }, [draft.secType])
 
   const isSelectedLpClass = isLpInvestorClass(selectedClassRow)
 
@@ -1083,9 +1112,16 @@ export function OfferingOverviewSection({
               <div className="deal_kh_td" role="cell">
                 <span className="deal_kh_metric_label deal_offering_ov_label_line">
                   <span>SEC type</span>
+                  <span className="deal_offering_ov_req" aria-hidden>
+                    *
+                  </span>
                   <span
                     className="deal_offering_ov_help"
-                    title="From the main deal profile. Edit on the deal form if needed."
+                    title={
+                      secAndCloseLocked
+                        ? "Only an admin or the lead sponsor can edit SEC type."
+                        : "SEC exemption for this offering."
+                    }
                   >
                     <HelpCircle size={14} strokeWidth={2} aria-hidden />
                   </span>
@@ -1095,13 +1131,21 @@ export function OfferingOverviewSection({
                 <select
                   id={`deal-ov-sec-${id}`}
                   className="deal_kh_select"
-                  value={detail.secType?.trim() ?? ""}
-                  disabled
-                  aria-disabled
+                  value={draft.secType}
+                  disabled={secAndCloseLocked}
+                  aria-disabled={secAndCloseLocked}
+                  aria-required={!secAndCloseLocked}
                   aria-label="SEC type"
-                  title="Edit on the main deal profile."
+                  title={
+                    secAndCloseLocked
+                      ? "Only an admin or the lead sponsor can edit this."
+                      : undefined
+                  }
+                  onChange={(e) =>
+                    setDraft((d) => ({ ...d, secType: e.target.value }))
+                  }
                 >
-                  {SEC_TYPE_OPTIONS.map((o) => (
+                  {secTypeOptions.map((o) => (
                     <option key={o.value || "empty"} value={o.value}>
                       {o.label}
                     </option>
@@ -1119,7 +1163,11 @@ export function OfferingOverviewSection({
                   <span>Close date</span>
                   <span
                     className="deal_offering_ov_help"
-                    title="Target close date from the main deal profile."
+                    title={
+                      secAndCloseLocked
+                        ? "Only an admin or the lead sponsor can edit the close date."
+                        : "Target close date for this offering."
+                    }
                   >
                     <HelpCircle size={14} strokeWidth={2} aria-hidden />
                   </span>
@@ -1130,11 +1178,18 @@ export function OfferingOverviewSection({
                   id={`deal-ov-close-${id}`}
                   type="date"
                   className="deal_kh_input"
-                  value={closeDateInputValue}
-                  disabled
-                  aria-disabled
+                  value={draft.closeDate}
+                  disabled={secAndCloseLocked}
+                  aria-disabled={secAndCloseLocked}
                   aria-label="Close date"
-                  title="Edit on the main deal profile."
+                  title={
+                    secAndCloseLocked
+                      ? "Only an admin or the lead sponsor can edit this."
+                      : undefined
+                  }
+                  onChange={(e) =>
+                    setDraft((d) => ({ ...d, closeDate: e.target.value }))
+                  }
                 />
               </div>
             </div>
@@ -1529,13 +1584,13 @@ export function OfferingOverviewSection({
 
       <OpenInvestmentEsignRequiredModal
         open={esignRequiredModalOpen}
-        onCancel={() => setEsignRequiredModalOpen(false)}
         onGoToEsignTemplates={goToEsignTemplatesTab}
+        onCancel={() => setEsignRequiredModalOpen(false)}
       />
       <OpenInvestmentDraftStageInfoModal
         open={draftStageInfoModalOpen}
-        onCancel={cancelDraftStageOpenInvestment}
         onConfirm={confirmDraftStageOpenInvestment}
+        onCancel={cancelDraftStageOpenInvestment}
       />
     </div>
   )

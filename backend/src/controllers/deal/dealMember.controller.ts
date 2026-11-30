@@ -26,6 +26,10 @@ import {
   saveDealMemberRoleForDeal,
 } from "../../services/deal/dealMember.service.js";
 import {
+  listSponsorRemovalMoveOptions,
+  reassignInvestorsForSponsorRemoval,
+} from "../../services/deal/dealInvestorSponsor.service.js";
+import {
   sendDealMemberInvitationEmail,
   sendDealMemberInviteForInvestmentIfRequested,
   sendNewLeadSponsorInvitationIfAssigned,
@@ -1006,6 +1010,54 @@ export async function postDealInvestorRemoval(
 }
 
 /**
+ * GET /deals/:dealId/members/:rowId/sponsor-removal-options
+ * Company sponsors who can take this sponsor's investors. When the company has
+ * no one else, the list is the deal's lead sponsor and admin sponsors.
+ */
+export async function getSponsorRemovalMoveOptions(
+  req: Request,
+  res: Response,
+): Promise<void> {
+  const user = await getValidJwtUser(req);
+  if (!user?.id) {
+    res.status(401).json({ message: "Authorization required" });
+    return;
+  }
+  const dealId =
+    typeof req.params.dealId === "string"
+      ? req.params.dealId
+      : req.params.dealId?.[0];
+  const rowId =
+    typeof req.params.rowId === "string"
+      ? req.params.rowId
+      : req.params.rowId?.[0];
+  if (!dealId?.trim() || !rowId?.trim()) {
+    res.status(400).json({ message: "Missing deal id or row id" });
+    return;
+  }
+  try {
+    const scope = await resolveDealViewerScope(
+      user.id,
+      user.userRole,
+      requestedOrganizationIdFromRequest(req),
+    );
+    if (!(await assertDealIdInViewerScope(dealId, scope))) {
+      res.status(404).json({ message: "Deal not found" });
+      return;
+    }
+    const result = await listSponsorRemovalMoveOptions(dealId, rowId);
+    if (!result.ok) {
+      res.status(result.status).json({ message: result.message });
+      return;
+    }
+    res.status(200).json(result.options);
+  } catch (err) {
+    console.error("getSponsorRemovalMoveOptions:", err);
+    res.status(500).json({ message: "Could not load sponsors" });
+  }
+}
+
+/**
  * DELETE /deals/:dealId/members/:rowId — remove member from roster (investment id or deal_member id).
  */
 export async function deleteDealMember(
@@ -1045,11 +1097,26 @@ export async function deleteDealMember(
     }
     const scopeRaw = req.query.scope;
     const scopeValue = Array.isArray(scopeRaw) ? scopeRaw[0] : scopeRaw;
+    const removalScope = scopeValue === "team_member" ? "team_member" : "member";
+    if (removalScope === "member") {
+      const moveRaw = req.query.moveInvestorsTo;
+      const moveTo = Array.isArray(moveRaw) ? moveRaw[0] : moveRaw;
+      const moved = await reassignInvestorsForSponsorRemoval({
+        dealId,
+        rowId,
+        moveToUserId: typeof moveTo === "string" ? moveTo : "",
+        actorUserId: user.id,
+      });
+      if (!moved.ok) {
+        res.status(moved.status).json({ message: moved.message });
+        return;
+      }
+    }
     const result = await deleteDealMemberRosterEntry(
       dealId,
       rowId,
       user.id,
-      scopeValue === "team_member" ? "team_member" : "member",
+      removalScope,
     );
     if (!result.ok) {
       res.status(404).json({ message: result.message });

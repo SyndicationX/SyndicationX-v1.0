@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../../database/db.js";
 import {
   DEAL_PARTICIPANT,
@@ -9,13 +9,16 @@ import { listUserCompanyMemberships } from "../auth/userCompanyMembership.servic
 import { resolveOrganizationIdForUserId } from "../org/orgResolution.service.js";
 import {
   companies,
+  contact,
   dealInvestment,
   dealLpInvestor,
   dealMember,
   userCompanyMembership,
   users,
 } from "../../schema/schema.js";
+import { listEquivalentPortalUserIdsBySeeds } from "./dealMemberScope.service.js";
 import {
+  isDealTeamRosterRole,
   loadRosterAddedByMaps,
   mapContactIdsToCanonicalCommitmentKeys,
   resolveDealLeadSponsorFallback,
@@ -23,6 +26,7 @@ import {
 } from "./dealInvestment.service.js";
 import {
   DealLeadSponsorValidationError,
+  leadSponsorContactKeysForDeal,
   saveDealMemberRoleForDeal,
 } from "./dealMember.service.js";
 import { isDealRosterEligibilityError } from "../user/portalUserRosterGuard.service.js";
@@ -137,6 +141,22 @@ export function sponsorRoleForNewGeneralPartner(input: {
   if (!best) return null;
   if (best === "Lead Sponsor") return "admin sponsor";
   return best;
+}
+
+/**
+ * Company staff stay in the move-to list only while they are still a sponsor
+ * on this deal. Someone already removed from General Partners is left out.
+ */
+export function keepSponsorsStillOnDeal<T extends { id: string }>(
+  staff: T[],
+  onDealSponsorUserIds: ReadonlySet<string>,
+  removingUserIds: ReadonlySet<string>,
+): T[] {
+  return staff.filter((row) => {
+    const id = String(row.id ?? "").trim().toLowerCase();
+    if (!id || removingUserIds.has(id)) return false;
+    return onDealSponsorUserIds.has(id);
+  });
 }
 
 function toChoice(row: StaffRow): InvestorSponsorChoice {
@@ -595,6 +615,462 @@ export async function updateInvestorSponsor(params: {
     });
   } catch (error: unknown) {
     console.warn("updateInvestorSponsor email:", error);
+  }
+  return { ok: true };
+}
+
+export type SponsorRemovalChoice = {
+  userId: string;
+  displayName: string;
+  email: string;
+  /** Lead Sponsor, Admin sponsor, or Co-sponsor when this person is already on the deal. */
+  roleLabel: string;
+};
+
+export type SponsorRemovalMoveOptions = {
+  investorCount: number;
+  companyName: string;
+  /** True when the company has no other sponsor, so the list is the lead and admin sponsors. */
+  usingFallback: boolean;
+  sponsors: SponsorRemovalChoice[];
+};
+
+type SponsorRemovalPlan = {
+  applies: boolean;
+  investorCount: number;
+  companyName: string;
+  usingFallback: boolean;
+  sponsors: SponsorRemovalChoice[];
+  lpIds: string[];
+  memberIds: string[];
+  investorContactIds: string[];
+  investorNames: Map<string, string>;
+  removedRoles: string[];
+  sponsorUserIds: Set<string>;
+};
+
+const STAFF_COLUMNS = {
+  id: users.id,
+  email: users.email,
+  firstName: users.firstName,
+  lastName: users.lastName,
+  role: users.role,
+  userStatus: users.userStatus,
+};
+
+function roleLabelForRoster(role: string | null | undefined): string {
+  const canonical = canonicalSponsorRosterRole(role);
+  if (canonical === "Lead Sponsor") return "Lead Sponsor";
+  if (canonical === "admin sponsor") return "Admin sponsor";
+  if (canonical === "Co-sponsor") return "Co-sponsor";
+  return "";
+}
+
+function rosterLabelStrength(label: string): number {
+  if (label === "Lead Sponsor") return 3;
+  if (label === "Admin sponsor") return 2;
+  if (label === "Co-sponsor") return 1;
+  return 0;
+}
+
+async function portalUserByContactId(
+  contactId: string,
+): Promise<StaffRow | null> {
+  const id = contactId.trim();
+  if (!looksLikeUuid(id)) return null;
+  const [direct] = await db
+    .select(STAFF_COLUMNS)
+    .from(users)
+    .where(eq(users.id, id))
+    .limit(1);
+  if (direct) return direct;
+  const [crm] = await db
+    .select({ email: contact.email })
+    .from(contact)
+    .where(eq(contact.id, id))
+    .limit(1);
+  const email = String(crm?.email ?? "").trim().toLowerCase();
+  if (!email.includes("@")) return null;
+  const [byEmail] = await db
+    .select(STAFF_COLUMNS)
+    .from(users)
+    .where(sql`lower(trim(${users.email})) = ${email}`)
+    .limit(1);
+  return byEmail ?? null;
+}
+
+async function loadSponsorRemovalPlan(
+  dealId: string,
+  rowId: string,
+): Promise<
+  { ok: true; plan: SponsorRemovalPlan } | { ok: false; status: number; message: string }
+> {
+  const empty = (): SponsorRemovalPlan => ({
+    applies: false,
+    investorCount: 0,
+    companyName: "",
+    usingFallback: false,
+    sponsors: [],
+    lpIds: [],
+    memberIds: [],
+    investorContactIds: [],
+    investorNames: new Map(),
+    removedRoles: [],
+    sponsorUserIds: new Set(),
+  });
+  if (!looksLikeUuid(dealId) || !looksLikeUuid(rowId)) {
+    return { ok: false, status: 400, message: "Invalid member." };
+  }
+
+  let contactId = "";
+  const [memberHit] = await db
+    .select({ contactMemberId: dealMember.contactMemberId })
+    .from(dealMember)
+    .where(and(eq(dealMember.dealId, dealId), eq(dealMember.id, rowId)))
+    .limit(1);
+  contactId = String(memberHit?.contactMemberId ?? "").trim();
+  if (!contactId) {
+    const [investmentHit] = await db
+      .select({ contactId: dealInvestment.contactId })
+      .from(dealInvestment)
+      .where(and(eq(dealInvestment.dealId, dealId), eq(dealInvestment.id, rowId)))
+      .limit(1);
+    contactId = String(investmentHit?.contactId ?? "").trim();
+  }
+  if (!contactId) return { ok: true, plan: empty() };
+
+  const [lpRows, memberRows] = await Promise.all([
+    db
+      .select({
+        id: dealLpInvestor.id,
+        contactMemberId: dealLpInvestor.contactMemberId,
+        addedBy: dealLpInvestor.addedBy,
+        isDraft: dealLpInvestor.isDraft,
+        investorName: dealLpInvestor.investorName,
+      })
+      .from(dealLpInvestor)
+      .where(eq(dealLpInvestor.dealId, dealId)),
+    db
+      .select({
+        id: dealMember.id,
+        contactMemberId: dealMember.contactMemberId,
+        addedBy: dealMember.addedBy,
+        dealMemberRole: dealMember.dealMemberRole,
+        isDraft: dealMember.isDraft,
+      })
+      .from(dealMember)
+      .where(eq(dealMember.dealId, dealId)),
+  ]);
+
+  const canonical = await mapContactIdsToCanonicalCommitmentKeys([
+    contactId,
+    ...memberRows.map((row) => row.contactMemberId),
+    ...lpRows.map((row) => row.contactMemberId),
+  ]);
+  const canonOf = (raw: string | null | undefined) => {
+    const key = contactKey(raw);
+    if (!key) return "";
+    return canonical.get(key) ?? `id:${key}`;
+  };
+  const sponsorCanon = canonOf(contactId);
+  const sameSponsor = (raw: string | null | undefined) =>
+    Boolean(sponsorCanon) && canonOf(raw) === sponsorCanon;
+
+  const sponsorRoleRows = memberRows.filter(
+    (row) =>
+      !row.isDraft &&
+      sameSponsor(row.contactMemberId) &&
+      canonicalSponsorRosterRole(row.dealMemberRole) != null,
+  );
+  if (sponsorRoleRows.length === 0) return { ok: true, plan: empty() };
+
+  const leadKeys = await leadSponsorContactKeysForDeal(dealId);
+  const removingLastLead =
+    [...leadKeys].some((key) => canonOf(key) === sponsorCanon) &&
+    [...leadKeys].filter((key) => canonOf(key) !== sponsorCanon).length < 1;
+  if (removingLastLead) return { ok: true, plan: empty() };
+
+  const portalUser = await portalUserByContactId(contactId);
+  const sponsorUserId = String(portalUser?.id ?? "").trim();
+  const sponsorUserIds = new Set<string>();
+  if (looksLikeUuid(sponsorUserId)) {
+    sponsorUserIds.add(sponsorUserId.toLowerCase());
+    const grouped = await listEquivalentPortalUserIdsBySeeds([sponsorUserId]);
+    for (const id of grouped.get(sponsorUserId.toLowerCase()) ?? []) {
+      const key = String(id ?? "").trim().toLowerCase();
+      if (key) sponsorUserIds.add(key);
+    }
+  }
+
+  const investorNames = new Map<string, string>();
+  const investorContactKeys = new Set<string>();
+  const investorCanons = new Set<string>();
+  const lpIds: string[] = [];
+  for (const row of lpRows) {
+    if (row.isDraft) continue;
+    const adder = String(row.addedBy ?? "").trim().toLowerCase();
+    if (!adder || !sponsorUserIds.has(adder)) continue;
+    if (sameSponsor(row.contactMemberId)) continue;
+    const key = contactKey(row.contactMemberId);
+    if (!key) continue;
+    lpIds.push(row.id);
+    investorContactKeys.add(key);
+    const canon = canonOf(row.contactMemberId);
+    if (canon) investorCanons.add(canon);
+    const name = String(row.investorName ?? "").trim();
+    if (name && !investorNames.has(key)) investorNames.set(key, name);
+  }
+
+  const memberIds: string[] = [];
+  for (const row of memberRows) {
+    if (row.isDraft || isDealTeamRosterRole(row.dealMemberRole)) continue;
+    if (sameSponsor(row.contactMemberId)) continue;
+    const adder = String(row.addedBy ?? "").trim().toLowerCase();
+    const key = contactKey(row.contactMemberId);
+    if (!key) continue;
+    const sponsored =
+      (adder && sponsorUserIds.has(adder)) || investorContactKeys.has(key);
+    if (!sponsored) continue;
+    if (adder && sponsorUserIds.has(adder)) {
+      investorContactKeys.add(key);
+      const canon = canonOf(row.contactMemberId);
+      if (canon) investorCanons.add(canon);
+    }
+    if (investorContactKeys.has(key)) memberIds.push(row.id);
+  }
+
+  const roleByUserId = new Map<string, string>();
+  const onDealSponsorUserIds = new Set<string>();
+  for (const row of memberRows) {
+    if (row.isDraft) continue;
+    const label = roleLabelForRoster(row.dealMemberRole);
+    if (!label) continue;
+    const key = contactKey(row.contactMemberId);
+    if (key) onDealSponsorUserIds.add(key);
+    const portalUser = await portalUserByContactId(String(row.contactMemberId ?? ""));
+    const portalUserId = String(portalUser?.id ?? "").trim().toLowerCase();
+    if (portalUserId) onDealSponsorUserIds.add(portalUserId);
+    for (const id of [key, portalUserId]) {
+      if (!id) continue;
+      const current = roleByUserId.get(id) ?? "";
+      if (rosterLabelStrength(label) >= rosterLabelStrength(current)) {
+        roleByUserId.set(id, label);
+      }
+    }
+  }
+
+  const company = looksLikeUuid(sponsorUserId)
+    ? await sponsorCompany(sponsorUserId)
+    : { ids: [], names: [] };
+  const staff = company.ids.length > 0 ? await listCompanyStaff(company.ids) : [];
+  const companySponsors = keepSponsorsStillOnDeal(
+    staff,
+    onDealSponsorUserIds,
+    sponsorUserIds,
+  )
+    .map((row) => {
+      const choice = toChoice(row);
+      return {
+        ...choice,
+        roleLabel: roleByUserId.get(choice.userId.toLowerCase()) ?? "",
+      };
+    })
+    .sort((a, b) =>
+      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" }),
+    );
+
+  let sponsors = companySponsors;
+  let usingFallback = false;
+  if (sponsors.length === 0) {
+    usingFallback = true;
+    const fallback: SponsorRemovalChoice[] = [];
+    const seen = new Set<string>();
+    for (const row of memberRows) {
+      if (row.isDraft) continue;
+      const label = roleLabelForRoster(row.dealMemberRole);
+      if (label !== "Lead Sponsor" && label !== "Admin sponsor") continue;
+      if (sameSponsor(row.contactMemberId)) continue;
+      const user = await portalUserByContactId(String(row.contactMemberId ?? ""));
+      if (!user) continue;
+      const id = String(user.id).trim();
+      const key = id.toLowerCase();
+      if (!key || seen.has(key) || sponsorUserIds.has(key)) continue;
+      seen.add(key);
+      const choice = toChoice(user);
+      fallback.push({ ...choice, roleLabel: label });
+    }
+    fallback.sort((a, b) => {
+      if (a.roleLabel === b.roleLabel) {
+        return a.displayName.localeCompare(b.displayName, undefined, {
+          sensitivity: "base",
+        });
+      }
+      return a.roleLabel === "Lead Sponsor" ? -1 : 1;
+    });
+    sponsors = fallback;
+  }
+
+  return {
+    ok: true,
+    plan: {
+      applies: true,
+      investorCount: investorCanons.size,
+      companyName: company.names.join(", "),
+      usingFallback,
+      sponsors,
+      lpIds,
+      memberIds,
+      investorContactIds: [...investorContactKeys],
+      investorNames,
+      removedRoles: sponsorRoleRows.map((row) => row.dealMemberRole),
+      sponsorUserIds,
+    },
+  };
+}
+
+/** Company sponsors who can take this sponsor's investors, or the lead and admin sponsors when the company has no one else. */
+export async function listSponsorRemovalMoveOptions(
+  dealId: string,
+  rowId: string,
+): Promise<
+  | { ok: true; options: SponsorRemovalMoveOptions }
+  | { ok: false; status: number; message: string }
+> {
+  const loaded = await loadSponsorRemovalPlan(dealId, rowId);
+  if (!loaded.ok) return loaded;
+  const plan = loaded.plan;
+  return {
+    ok: true,
+    options: {
+      investorCount: plan.applies ? plan.investorCount : 0,
+      companyName: plan.companyName,
+      usingFallback: plan.usingFallback,
+      sponsors: plan.applies && plan.investorCount > 0 ? plan.sponsors : [],
+    },
+  };
+}
+
+/**
+ * Move this sponsor's investors to the chosen company sponsor, or to the lead
+ * or admin sponsor when that company has no other sponsor. No-op when this
+ * person has no investors.
+ */
+export async function reassignInvestorsForSponsorRemoval(params: {
+  dealId: string;
+  rowId: string;
+  moveToUserId?: string;
+  actorUserId?: string;
+}): Promise<SponsorUpdateResult> {
+  const loaded = await loadSponsorRemovalPlan(params.dealId, params.rowId);
+  if (!loaded.ok) return loaded;
+  const plan = loaded.plan;
+  if (!plan.applies || plan.investorCount === 0) return { ok: true };
+
+  const nextId = String(params.moveToUserId ?? "").trim();
+  const chosen = plan.sponsors.find(
+    (sponsor) => sponsor.userId.toLowerCase() === nextId.toLowerCase(),
+  );
+  if (!looksLikeUuid(nextId) || !chosen) {
+    return {
+      ok: false,
+      status: 400,
+      message: plan.usingFallback
+        ? "Choose the lead sponsor or an admin sponsor to move these investors to."
+        : "Choose a company sponsor to move these investors to.",
+    };
+  }
+  if (plan.sponsorUserIds.has(nextId.toLowerCase())) {
+    return {
+      ok: false,
+      status: 400,
+      message: "Choose a different sponsor.",
+    };
+  }
+
+  const [destRows] = await Promise.all([
+    db
+      .select({
+        contactMemberId: dealMember.contactMemberId,
+        dealMemberRole: dealMember.dealMemberRole,
+        isDraft: dealMember.isDraft,
+      })
+      .from(dealMember)
+      .where(eq(dealMember.dealId, params.dealId)),
+  ]);
+  const destCanonIds = [nextId, ...destRows.map((row) => row.contactMemberId)];
+  const destCanonical = await mapContactIdsToCanonicalCommitmentKeys(destCanonIds);
+  const destCanonOf = (raw: string | null | undefined) => {
+    const key = contactKey(raw);
+    if (!key) return "";
+    return destCanonical.get(key) ?? `id:${key}`;
+  };
+  const nextCanon = destCanonOf(nextId);
+  const nextAlreadyOnRoster = destRows.some(
+    (row) =>
+      !row.isDraft &&
+      destCanonOf(row.contactMemberId) === nextCanon &&
+      canonicalSponsorRosterRole(row.dealMemberRole) != null,
+  );
+  const roleToAssign = sponsorRoleForNewGeneralPartner({
+    previousRoles: plan.removedRoles,
+    nextAlreadyOnRoster,
+  });
+  if (roleToAssign) {
+    const actor = String(params.actorUserId ?? "").trim();
+    try {
+      await saveDealMemberRoleForDeal(params.dealId, {
+        contactMemberId: nextId,
+        dealMemberRole: roleToAssign,
+        sendInvitationMail: "no",
+        addedByUserId: looksLikeUuid(actor) ? actor : nextId,
+      });
+    } catch (err) {
+      if (
+        err instanceof DealLeadSponsorValidationError ||
+        isDealRosterEligibilityError(err)
+      ) {
+        return { ok: false, status: 400, message: err.message };
+      }
+      throw err;
+    }
+  }
+
+  const now = new Date();
+  if (plan.lpIds.length > 0) {
+    await db
+      .update(dealLpInvestor)
+      .set({ addedBy: nextId, updatedAt: now })
+      .where(
+        and(
+          eq(dealLpInvestor.dealId, params.dealId),
+          inArray(dealLpInvestor.id, plan.lpIds),
+        ),
+      );
+  }
+  if (plan.memberIds.length > 0) {
+    await db
+      .update(dealMember)
+      .set({ addedBy: nextId, updatedAt: now })
+      .where(
+        and(
+          eq(dealMember.dealId, params.dealId),
+          inArray(dealMember.id, plan.memberIds),
+        ),
+      );
+  }
+
+  for (const contactId of plan.investorContactIds) {
+    try {
+      await sendInvestorSponsorUpdatedEmails({
+        dealId: params.dealId,
+        investorContactIds: [contactId],
+        investorDisplayName: plan.investorNames.get(contactId) || "",
+        sponsorDisplayName: chosen.displayName,
+        sponsorEmail: chosen.email,
+      });
+    } catch (error: unknown) {
+      console.warn("reassignInvestorsForSponsorRemoval email:", error);
+    }
   }
   return { ok: true };
 }

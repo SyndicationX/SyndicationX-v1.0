@@ -58,6 +58,7 @@ import {
   listDealIdsWhereViewerIsCoSponsor,
   viewerIsDealSponsorOnAnyDeal,
   viewerMayEditDealProfile,
+  viewerMayEditDealSecTypeAndCloseDate,
 } from "../../services/deal/dealMemberScope.service.js";
 import {
   mergeCoSponsorOfferingInvestorPreviewJson,
@@ -71,6 +72,7 @@ import {
   getAddDealFormById,
   insertAddDealForm,
   listAddDealFormsByIds,
+  isAddDealFormInOrganizationScope,
   listAddDealFormsByOrganizationId,
   listAddDealFormsForViewer,
   deleteAddDealFormById,
@@ -464,39 +466,17 @@ export async function getDeals(req: Request, res: Response): Promise<void> {
           return;
         }
         /**
-         * Non-admins must not receive the full org dump — that bypassed
-         * co-sponsor / LP scope and CRM offering visibility (506c-only / hide).
-         * Intersect viewer-scoped deals with the requested organization.
+         * Syndicating list follows the selected organization. Deals the viewer
+         * sponsors in another company stay off this list until that company
+         * is selected. Access is still the viewer-scoped set, not a full dump.
          */
         const scoped = await listDealsForViewer(scope);
-        const [leadAdminIds, coSponsorIds] = await Promise.all([
-          listDealIdsWhereViewerIsLeadOrAdminSponsor(user.id),
-          listDealIdsWhereViewerIsCoSponsor(user.id),
-        ]);
-        const rosterDealIds = new Set(
-          [...leadAdminIds, ...coSponsorIds].map((id) =>
-            String(id).trim().toLowerCase(),
+        const inOrg = await Promise.all(
+          scoped.map(async (r) =>
+            (await isAddDealFormInOrganizationScope(r, orgParam)) ? r : null,
           ),
         );
-        const crossOrgColleagueIds = new Set(
-          (scope.crossOrgColleagueSponsoredDealIds ?? []).map((id) =>
-            String(id).trim().toLowerCase(),
-          ),
-        );
-        const viewerOrg = String(scope.organizationId ?? "").trim();
-        rows = scoped.filter((r) => {
-          const dealOrg = String(r.organizationId ?? "").trim();
-          if (dealOrg === orgParam) return true;
-          if (viewerOrg && dealOrg === viewerOrg) return true;
-          const dealKey = String(r.id).trim().toLowerCase();
-          // Lead / Admin / Co deals stay visible even when the deal belongs to another company.
-          if (rosterDealIds.has(dealKey)) return true;
-          // A peer in this org sponsors the deal in another company.
-          return crossOrgColleagueIds.has(dealKey);
-        });
-        // If org filter emptied a valid co-sponsor/LP set (legacy null org_id),
-        // keep the viewer-scoped list instead of falling back to all org deals.
-        if (rows.length === 0 && scoped.length > 0) rows = scoped;
+        rows = inOrg.filter((r): r is AddDealFormRow => r != null);
       } else {
         rows = await listAddDealFormsByOrganizationId(orgParam);
       }
@@ -962,6 +942,17 @@ export async function patchDealOfferingOverview(
       patchIn.offeringOverviewClassId = null;
     }
   }
+  if ("sec_type" in b || "secType" in b) {
+    patchIn.secType = bodyString(b.sec_type ?? b.secType);
+  }
+  if ("close_date" in b || "closeDate" in b) {
+    const raw = b.close_date ?? b.closeDate;
+    if (raw === null || raw === "") {
+      patchIn.closeDate = null;
+    } else {
+      patchIn.closeDate = bodyString(raw);
+    }
+  }
 
   const sanitized = sanitizeOfferingOverviewPatch(patchIn);
   if (!sanitized.ok) {
@@ -981,6 +972,28 @@ export async function patchDealOfferingOverview(
       return;
     }
     if (await sendDealSaasLockIfNeeded(res, visible, scope)) return;
+    if (
+      sanitized.set.secType !== undefined ||
+      sanitized.set.closeDate !== undefined
+    ) {
+      const [actor] = await db
+        .select({ role: users.role })
+        .from(users)
+        .where(eq(users.id, user.id))
+        .limit(1);
+      const allowed = await viewerMayEditDealSecTypeAndCloseDate(
+        dealId,
+        user.id,
+        actor?.role ?? user.userRole,
+      );
+      if (!allowed) {
+        res.status(403).json({
+          message:
+            "Only an admin or the lead sponsor can edit SEC type and close date.",
+        });
+        return;
+      }
+    }
     const updated = await updateDealOfferingOverviewById(
       dealId,
       sanitized.set,
@@ -2058,6 +2071,24 @@ export async function putDeal(req: Request, res: Response): Promise<void> {
     if (actor && isPlatformAdminRole(actor.role)) {
       const fromBody = organizationIdFromBody(b);
       if (fromBody) organizationId = fromBody;
+    }
+
+    const existingSec = String(visible.secType ?? "").trim();
+    const existingClose = String(visible.closeDate ?? "").trim().slice(0, 10);
+    const nextClose = String(input.closeDate ?? "").trim().slice(0, 10);
+    if (input.secType.trim() !== existingSec || nextClose !== existingClose) {
+      const allowed = await viewerMayEditDealSecTypeAndCloseDate(
+        dealId,
+        user.id,
+        actor?.role ?? user.userRole,
+      );
+      if (!allowed) {
+        res.status(403).json({
+          message:
+            "Only an admin or the lead sponsor can edit SEC type and close date.",
+        });
+        return;
+      }
     }
 
     const assetPaths = await saveDealAssetFiles({

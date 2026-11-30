@@ -70,6 +70,7 @@ import {
 } from "../controllers/deal/dealInvestorQuestionnaire.controller.js";
 import {
   deleteDealMember,
+  getSponsorRemovalMoveOptions,
   postDealInvestorRemoval,
   getDealCoSponsorEmailIntercept,
   getDealMemberEsignStatus,
@@ -218,6 +219,10 @@ router.post(
 router.post(
   "/deals/:dealId/members/:rowId/removal",
   postDealInvestorRemoval,
+);
+router.get(
+  "/deals/:dealId/members/:rowId/sponsor-removal-options",
+  getSponsorRemovalMoveOptions,
 );
 router.delete("/deals/:dealId/members/:rowId", deleteDealMember);
 router.put("/deals/:dealId/members/:rowId", putDealMember);

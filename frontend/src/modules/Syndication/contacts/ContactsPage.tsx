@@ -458,14 +458,19 @@ function ContactsPage({
   const navigate = useNavigate()
   const platformAdmin = isPlatformAdmin()
   const scopedOrganizationId = organizationId?.trim() ?? ""
+  const [orgScopeKey, setOrgScopeKey] = useState(
+    () => getSessionOrganizationCompanyId() ?? "",
+  )
+  const workspaceOrganizationId =
+    scopedOrganizationId || orgScopeKey.trim()
   const dealStatsOptions = useMemo(
     () =>
-      scopedOrganizationId
-        ? { organizationId: scopedOrganizationId }
+      workspaceOrganizationId
+        ? { organizationId: workspaceOrganizationId }
         : platformAdmin
           ? { allOrganizations: true as const }
           : {},
-    [scopedOrganizationId, platformAdmin],
+    [workspaceOrganizationId, platformAdmin],
   )
   const suspendAllTitleId = useId()
   const offeringVisibilityTitleId = useId()
@@ -478,9 +483,6 @@ function ContactsPage({
   )
   const [dealStatsReadyIds, setDealStatsReadyIds] = useState<Set<string>>(
     () => new Set(),
-  )
-  const [orgScopeKey, setOrgScopeKey] = useState(
-    () => getSessionOrganizationCompanyId() ?? "",
   )
   const [loading, setLoading] = useState(true)
   const [addOpen, setAddOpen] = useState(false)
@@ -660,19 +662,17 @@ function ContactsPage({
   }, [rows, dbCatalogListNames])
 
   /**
-   * Customers → company → All Contacts. Keep rows for that company even if a
-   * response also contains another organization's CRM. Platform admin keeps
-   * every row the company request returned, including company members whose
-   * contact is stored on another company.
+   * All Contacts follows the selected organization. A row filed on another
+   * company stays off this list. Legacy rows with no company id are kept.
    */
   const directoryRows = useMemo(() => {
-    if (!scopedOrganizationId || platformAdmin) return rows
-    const want = scopedOrganizationId.trim().toLowerCase()
+    const want = workspaceOrganizationId.trim().toLowerCase()
+    if (!want) return rows
     return rows.filter((row) => {
       const org = String(row.organizationId ?? "").trim().toLowerCase()
-      return org === want
+      return !org || org === want
     })
-  }, [rows, scopedOrganizationId, platformAdmin])
+  }, [rows, workspaceOrganizationId])
   const companyOutlet = useOutletContext<{
     reportContactDirectoryCount?: (count: number) => void
   } | null>()
@@ -710,7 +710,8 @@ function ContactsPage({
     [directoryRows],
   )
 
-  const platformAdminCompanyFilter = platformAdmin && !scopedOrganizationId
+  const platformAdminCompanyFilter =
+    platformAdmin && !workspaceOrganizationId
 
   const rowsBeforeOwnerFilter = useMemo(
     () =>
@@ -1036,13 +1037,13 @@ function ContactsPage({
   const loadContacts = useCallback(async () => {
     if (rowsRef.current.length === 0) setLoading(true)
     try {
-      const orgOptions = scopedOrganizationId
-        ? { organizationId: scopedOrganizationId }
+      const orgOptions = workspaceOrganizationId
+        ? { organizationId: workspaceOrganizationId }
         : undefined
       const [listResult, dbTags, dbLists] = await Promise.all([
         fetchContactsResult(
-          scopedOrganizationId
-            ? { lean: true, organizationId: scopedOrganizationId }
+          workspaceOrganizationId
+            ? { lean: true, organizationId: workspaceOrganizationId }
             : { lean: true, allOrganizations: platformAdmin },
         ),
         fetchOrganizationContactTags(orgOptions),
@@ -1060,7 +1061,7 @@ function ContactsPage({
     } finally {
       setLoading(false)
     }
-  }, [orgScopeKey, platformAdmin, scopedOrganizationId])
+  }, [orgScopeKey, platformAdmin, scopedOrganizationId, workspaceOrganizationId])
 
   const loadPlatformContacts = useCallback(async () => {
     if (platformRowsRef.current.length === 0) setPlatformLoading(true)
@@ -1329,8 +1330,8 @@ function ContactsPage({
   async function handleSave(contact: AddContactSavePayload) {
     const created = await createContact(
       contact,
-      scopedOrganizationId
-        ? { organizationId: scopedOrganizationId }
+      workspaceOrganizationId
+        ? { organizationId: workspaceOrganizationId }
         : undefined,
     )
     setRows((prev) => [created, ...prev])

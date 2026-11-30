@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { getValidJwtUser } from "../middleware/jwtUser.js";
 import {
   COMPANY_ADMIN,
@@ -550,6 +550,7 @@ function isTheirCompanyStaffRole(role: string | null | undefined): boolean {
  */
 async function loadTheirCompanyNameByEmail(
   emails: string[],
+  organizationId?: string | null,
 ): Promise<Map<string, string>> {
   const companyByEmail = new Map<string, string>();
   const norms = [
@@ -572,6 +573,8 @@ async function loadTheirCompanyNameByEmail(
 
   const membershipNames = new Map<string, string[]>();
   try {
+    const memberIds = accounts.map((row) => row.id);
+    const scopedOrg = String(organizationId ?? "").trim();
     const memberships = await db
       .select({
         userId: userCompanyMembership.userId,
@@ -581,10 +584,12 @@ async function loadTheirCompanyNameByEmail(
       .from(userCompanyMembership)
       .innerJoin(companies, eq(userCompanyMembership.companyId, companies.id))
       .where(
-        inArray(
-          userCompanyMembership.userId,
-          accounts.map((row) => row.id),
-        ),
+        scopedOrg
+          ? and(
+              inArray(userCompanyMembership.userId, memberIds),
+              eq(userCompanyMembership.companyId, scopedOrg),
+            )
+          : inArray(userCompanyMembership.userId, memberIds),
       );
     for (const row of memberships) {
       if (!isTheirCompanyStaffRole(row.role)) continue;
@@ -669,7 +674,10 @@ async function mapContactsToJsonWithNames(
   const [orgNameById, addedByCompanyByUserId, theirCompany] = await Promise.all([
     orgNameByIdPromise,
     loadAddedByCompanyNameByUserId(creatorById),
-    loadTheirCompanyNameByEmail(rows.map((row) => String(row.email ?? ""))),
+    loadTheirCompanyNameByEmail(
+      rows.map((row) => String(row.email ?? "")),
+      orgId || null,
+    ),
   ]);
 
   const mapped = rows.map((row) => {

@@ -387,11 +387,41 @@ export async function createUserFeedback(input: {
   return toPublicOne(row);
 }
 
-export async function countPendingFeedback(): Promise<number> {
+/**
+ * Feedback whose submitter belongs to the selected company (primary org or
+ * a membership row). Used so the syndicating Feedback page follows the switcher.
+ */
+function feedbackSubmitterInOrganization(organizationId: string): SQL {
+  return sql`exists (
+    select 1
+    from ${users} submitter
+    where submitter.id = ${userFeedback.userId}
+      and (
+        submitter.organization_id = ${organizationId}::uuid
+        or exists (
+          select 1
+          from ${userCompanyMembership} membership
+          where membership.user_id = submitter.id
+            and membership.company_id = ${organizationId}::uuid
+        )
+      )
+  )`;
+}
+
+export async function countPendingFeedback(
+  organizationId?: string | null,
+): Promise<number> {
+  const org = String(organizationId ?? "").trim();
+  const where = org
+    ? and(
+        eq(userFeedback.status, FEEDBACK_STATUS_PENDING),
+        feedbackSubmitterInOrganization(org),
+      )
+    : eq(userFeedback.status, FEEDBACK_STATUS_PENDING);
   const [row] = await db
     .select({ n: count() })
     .from(userFeedback)
-    .where(eq(userFeedback.status, FEEDBACK_STATUS_PENDING));
+    .where(where);
   return Number(row?.n ?? 0);
 }
 
@@ -530,17 +560,18 @@ export async function setUserFeedbackType(input: {
 
 export async function listFeedbackForAdmin(
   status?: FeedbackStatus,
+  organizationId?: string | null,
 ): Promise<FeedbackPublicRow[]> {
-  const rows = status
-    ? await db
-        .select()
-        .from(userFeedback)
-        .where(eq(userFeedback.status, status))
-        .orderBy(desc(userFeedback.createdAt))
-    : await db
-        .select()
-        .from(userFeedback)
-        .orderBy(desc(userFeedback.createdAt));
+  const org = String(organizationId ?? "").trim();
+  const parts: SQL[] = [];
+  if (status) parts.push(eq(userFeedback.status, status));
+  if (org) parts.push(feedbackSubmitterInOrganization(org));
+  const where = parts.length > 0 ? and(...parts)! : undefined;
+  const rows = await db
+    .select()
+    .from(userFeedback)
+    .where(where)
+    .orderBy(desc(userFeedback.createdAt));
   return toPublicRows(rows);
 }
 
@@ -623,9 +654,12 @@ export async function listFeedbackPageForAdmin(params: {
   sortDir?: "asc" | "desc";
   limit: number;
   offset: number;
+  organizationId?: string | null;
 }): Promise<{ rows: FeedbackPublicRow[]; total: number }> {
   const parts: SQL[] = [];
   if (params.status) parts.push(eq(userFeedback.status, params.status));
+  const org = String(params.organizationId ?? "").trim();
+  if (org) parts.push(feedbackSubmitterInOrganization(org));
   const search = searchWhere(feedbackSearchColumns, params.search ?? "");
   if (search) parts.push(search);
   const where = parts.length > 0 ? and(...parts)! : undefined;
@@ -655,11 +689,17 @@ export async function listFeedbackPageForAdmin(params: {
  */
 export async function countFeedbackByStatus(
   search?: string,
+  organizationId?: string | null,
 ): Promise<Record<FeedbackStatus, number>> {
+  const parts: SQL[] = [];
+  const org = String(organizationId ?? "").trim();
+  if (org) parts.push(feedbackSubmitterInOrganization(org));
+  const searchFilter = searchWhere(feedbackSearchColumns, search ?? "");
+  if (searchFilter) parts.push(searchFilter);
   const rows = await db
     .select({ status: userFeedback.status, n: sql<number>`count(*)::int` })
     .from(userFeedback)
-    .where(searchWhere(feedbackSearchColumns, search ?? ""))
+    .where(parts.length > 0 ? and(...parts)! : undefined)
     .groupBy(userFeedback.status);
   const counts: Record<FeedbackStatus, number> = {
     [FEEDBACK_STATUS_PENDING]: 0,
@@ -724,11 +764,14 @@ export async function getFeedbackForViewer(
 export async function listFeedbackAlertsForUser(input: {
   userId: string;
   isPlatformAdmin: boolean;
+  organizationId?: string | null;
 }): Promise<FeedbackAlertRow[]> {
+  const org = String(input.organizationId ?? "").trim();
   const rows = input.isPlatformAdmin
     ? await db
         .select()
         .from(userFeedback)
+        .where(org ? feedbackSubmitterInOrganization(org) : undefined)
         .orderBy(desc(userFeedback.createdAt))
     : await db
         .select()

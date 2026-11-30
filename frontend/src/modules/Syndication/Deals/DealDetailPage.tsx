@@ -963,6 +963,7 @@ export function DealDetailPage() {
       row: DealInvestorRow,
       subject: "investor" | "member" | "team_member" = "member",
       removal?: { action: "remove_investment" | "remove_investor"; reason: string },
+      moveInvestorsToUserId?: string,
     ) => {
       const personWord =
         subject === "investor"
@@ -1017,6 +1018,7 @@ export function DealDetailPage() {
         dealId,
         row.id,
         subject === "team_member" ? "team_member" : undefined,
+        moveInvestorsToUserId,
       )
       if (result.ok) {
         toast.success(
@@ -1027,12 +1029,15 @@ export function DealDetailPage() {
               : "Member removed",
           subject === "team_member"
             ? "This team member was removed from the team members list."
-            : "This sponsor was removed from General Partners.",
+            : moveInvestorsToUserId
+              ? "This sponsor was removed from General Partners. Their investors now sit with the sponsor you chose."
+              : "This sponsor was removed from General Partners.",
         )
         setDealMembersRefreshKey((k) => k + 1)
         void dealInvestorsTabRef.current?.refetchInvestors()
       } else {
         toast.error(`Could not remove ${personWord}`, result.message)
+        throw new Error(result.message)
       }
     },
     [dealId],

@@ -36,12 +36,25 @@ import {
 } from "../../../utils/investorEsignStatus"
 import { MemberRemoveConfirmModal } from "../../../../usermanagement/MemberRemoveConfirmModal"
 import {
+  fetchSponsorRemovalMoveOptions,
+  type SponsorRemovalChoice,
+} from "../../../api/dealsApi"
+import {
   InvestorRemovalConfirmModal,
   type InvestorRemovalAction,
 } from "./InvestorRemovalConfirmModal"
 import "../../../../usermanagement/user_management.css"
 import "../../../components/open-investment-esign-required-modal.css"
 import "./deal-member-row-actions.css"
+
+function sponsorMoveOptionLabel(sponsor: SponsorRemovalChoice): string {
+  if (sponsor.roleLabel && sponsor.email) {
+    return `${sponsor.displayName} — ${sponsor.roleLabel} (${sponsor.email})`
+  }
+  if (sponsor.roleLabel) return `${sponsor.displayName} — ${sponsor.roleLabel}`
+  if (sponsor.email) return `${sponsor.displayName} — ${sponsor.email}`
+  return sponsor.displayName
+}
 
 function moneyAmount(raw: string | undefined): number {
   const n = Number(String(raw ?? "").replace(/[^0-9.-]/g, ""))
@@ -76,6 +89,7 @@ export interface DealMemberRowActionsProps {
   onDelete: (
     row: DealInvestorRow,
     removal?: { action: InvestorRemovalAction; reason: string },
+    moveInvestorsToUserId?: string,
   ) => void | Promise<void>
   /** If true (default), opens the portal confirm dialog before calling `onDelete`. */
   confirmBeforeDelete?: boolean
@@ -86,6 +100,8 @@ export interface DealMemberRowActionsProps {
   removalSubject?: "member" | "investor" | "team_member"
   /** General Partners: same confirm dialog as removing an organization member. */
   orgStyleRemoveConfirm?: boolean
+  /** Deal id used to load company sponsors when this sponsor still has investors. */
+  dealId?: string
   /** Session draft row: first menu item is "Continue editing" (opens add-member flow). */
   draftRow?: boolean
   /** Disable Edit while keeping the rest of the row actions available. */
@@ -146,6 +162,7 @@ export function DealMemberRowActions({
   confirmBeforeDelete = true,
   removalSubject = "member",
   orgStyleRemoveConfirm = false,
+  dealId = "",
   draftRow = false,
   editDisabled = false,
   editDisabledTitle,
@@ -172,6 +189,12 @@ export function DealMemberRowActions({
   const [leadSponsorBlockedOpen, setLeadSponsorBlockedOpen] = useState(false)
   const [deleteBusy, setDeleteBusy] = useState(false)
   const [deleteError, setDeleteError] = useState("")
+  const [moveLoading, setMoveLoading] = useState(false)
+  const [moveLoadFailed, setMoveLoadFailed] = useState(false)
+  const [moveInvestorCount, setMoveInvestorCount] = useState(0)
+  const [moveUsingFallback, setMoveUsingFallback] = useState(false)
+  const [moveSponsors, setMoveSponsors] = useState<SponsorRemovalChoice[]>([])
+  const [moveToUserId, setMoveToUserId] = useState("")
   const wrapRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLUListElement>(null)
   const deleteTitleId = useId()
@@ -255,6 +278,36 @@ export function DealMemberRowActions({
     return () => window.removeEventListener("keydown", onKey)
   }, [deleteConfirmOpen, leadSponsorBlockedOpen, deleteBusy])
 
+  const askWhereToMoveInvestors =
+    orgStyleRemoveConfirm && !draftRow && !deletingLeadSponsor && Boolean(dealId)
+
+  useEffect(() => {
+    if (!deleteConfirmOpen || !askWhereToMoveInvestors) return
+    let cancelled = false
+    setMoveLoading(true)
+    setMoveLoadFailed(false)
+    setMoveInvestorCount(0)
+    setMoveUsingFallback(false)
+    setMoveSponsors([])
+    setMoveToUserId("")
+    setDeleteError("")
+    void fetchSponsorRemovalMoveOptions(dealId, row.id).then((result) => {
+      if (cancelled) return
+      setMoveLoading(false)
+      if (!result.ok) {
+        setMoveLoadFailed(true)
+        setDeleteError(result.message)
+        return
+      }
+      setMoveInvestorCount(result.options.investorCount)
+      setMoveUsingFallback(result.options.usingFallback)
+      setMoveSponsors(result.options.sponsors)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [askWhereToMoveInvestors, dealId, deleteConfirmOpen, row.id])
+
   async function runDelete() {
     if (deletingLeadSponsor) {
       setLeadSponsorBlockedOpen(true)
@@ -277,12 +330,25 @@ export function DealMemberRowActions({
   }
 
   async function confirmDelete() {
+    const moveTo =
+      askWhereToMoveInvestors && moveInvestorCount > 0
+        ? moveToUserId.trim()
+        : ""
+    if (askWhereToMoveInvestors && (moveLoading || moveLoadFailed)) return
+    if (askWhereToMoveInvestors && moveInvestorCount > 0 && !moveTo) return
     setDeleteBusy(true)
+    setDeleteError("")
     try {
-      await Promise.resolve(onDelete(row))
+      await Promise.resolve(onDelete(row, undefined, moveTo || undefined))
+      setDeleteConfirmOpen(false)
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error && err.message
+          ? err.message
+          : "Could not remove this record.",
+      )
     } finally {
       setDeleteBusy(false)
-      setDeleteConfirmOpen(false)
     }
   }
 
@@ -396,7 +462,14 @@ export function DealMemberRowActions({
       <MemberRemoveConfirmModal
         memberName={memberLabel}
         busy={deleteBusy}
-        error=""
+        error={deleteError}
+        confirmBlocked={
+          askWhereToMoveInvestors &&
+          (moveLoading ||
+            moveLoadFailed ||
+            (moveInvestorCount > 0 &&
+              (moveSponsors.length === 0 || !moveToUserId)))
+        }
         submitLabel="Remove"
         message={
           removalSubject === "team_member" ? (
@@ -421,7 +494,64 @@ export function DealMemberRowActions({
           setDeleteConfirmOpen(false)
         }}
         onConfirm={() => void confirmDelete()}
-      />
+      >
+        {askWhereToMoveInvestors && moveLoading ? (
+          <p className="um_member_remove_message">
+            Checking this sponsor&apos;s investors…
+          </p>
+        ) : null}
+        {askWhereToMoveInvestors && !moveLoading && moveInvestorCount > 0 ? (
+          <div className="um_member_remove_confirm_field">
+            <p className="um_member_remove_message">
+              {moveUsingFallback ? (
+                <>
+                  This sponsor has{" "}
+                  {moveInvestorCount === 1
+                    ? "an investor"
+                    : `${moveInvestorCount} investors`}
+                  . No other sponsor is in their company. Choose the lead
+                  sponsor or an admin sponsor to move them to.
+                </>
+              ) : (
+                <>
+                  This sponsor has{" "}
+                  {moveInvestorCount === 1
+                    ? "an investor"
+                    : `${moveInvestorCount} investors`}
+                  . Choose a company sponsor to move them to.
+                </>
+              )}
+            </p>
+            {moveSponsors.length === 0 ? (
+              <p className="um_member_remove_message">
+                Add a lead sponsor or an admin sponsor before removing this
+                sponsor, so those investors have somewhere to move.
+              </p>
+            ) : (
+              <label>
+                <span>
+                  {moveUsingFallback
+                    ? "Lead or admin sponsor"
+                    : "Company sponsors"}
+                </span>
+                <select
+                  className="um_member_remove_select"
+                  value={moveToUserId}
+                  disabled={deleteBusy}
+                  onChange={(e) => setMoveToUserId(e.target.value)}
+                >
+                  <option value="">Select a sponsor</option>
+                  {moveSponsors.map((sponsor) => (
+                    <option key={sponsor.userId} value={sponsor.userId}>
+                      {sponsorMoveOptionLabel(sponsor)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        ) : null}
+      </MemberRemoveConfirmModal>
     ) : deleteConfirmOpen && typeof document !== "undefined"
       ? createPortal(
           <div

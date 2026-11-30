@@ -13,6 +13,7 @@ import {
   useCachedResource,
   writeCachedResource,
 } from "@/common/hooks/useCachedResource";
+import { getSessionOrganizationCompanyId } from "@/common/auth/sessionOrganization";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   applyDealsSearchToParams,
@@ -309,7 +310,10 @@ export function SyndicatingDealsSection({
   const setSortKey = usesControlledSort
     ? onControlledSortKeyChange
     : setInternalSortKey;
-  const listKey = `dashboard-deals:${includeParticipantDeals ? 1 : 0}:${onlyDealsWithViewerCommitment ? 1 : 0}:${filterOfferingDashboardVisibility ? 1 : 0}`;
+  const dealsOrganizationId = includeParticipantDeals
+    ? ""
+    : (getSessionOrganizationCompanyId() ?? "");
+  const listKey = `dashboard-deals:${includeParticipantDeals ? 1 : 0}:${onlyDealsWithViewerCommitment ? 1 : 0}:${filterOfferingDashboardVisibility ? 1 : 0}:${dealsOrganizationId}`;
   const cachedList = isControlled
     ? undefined
     : peekCachedResource<DealListRow[]>(listKey);

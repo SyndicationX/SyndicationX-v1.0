@@ -229,6 +229,18 @@ export function viewerCanEditDeal(role: ViewerDealMemberRole): boolean {
   return role !== "co_sponsor" && role !== "lp_investor"
 }
 
+/**
+ * Offering overview: SEC type and close date.
+ * Lead sponsor, admin sponsor, or company / platform admin.
+ */
+export function viewerCanEditDealSecTypeAndCloseDate(
+  role: ViewerDealMemberRole,
+  opts?: { isWorkspaceAdmin?: boolean },
+): boolean {
+  if (opts?.isWorkspaceAdmin) return true
+  return role === "lead_sponsor" || role === "admin_sponsor"
+}
+
 /** Investors tab: approve fund — lead, admin sponsor, or company / platform admin. */
 export function viewerCanApproveDealFund(
   role: ViewerDealMemberRole,

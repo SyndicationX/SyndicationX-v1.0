@@ -427,7 +427,13 @@ export default function CompanyPage({ variant = "default" }: CompanyPageProps = 
    * upload and settings GET/PUT have a real `companies.id` when the user can access this page.
    */
   const workspaceCompanyId = useMemo(() => {
+    const active = getSessionOrganizationCompanyId();
+    const fromActive =
+      active && COMPANY_ID_UUID_RE.test(active)
+        ? active.trim().toLowerCase()
+        : "";
     if (platformAdmin) {
+      if (fromActive) return fromActive;
       const fromSession = readSessionOrganizationId().trim().toLowerCase();
       if (COMPANY_ID_UUID_RE.test(fromSession)) return fromSession;
       if (
@@ -438,8 +444,7 @@ export default function CompanyPage({ variant = "default" }: CompanyPageProps = 
       }
       return "";
     }
-    const g = getSessionOrganizationCompanyId();
-    const sessionId = g && COMPANY_ID_UUID_RE.test(g) ? g : "";
+    const sessionId = fromActive;
     if (!canAccessCompanyPage() && isLeadSponsorSessionUser()) {
       const leadCompanyIds = getLeadSponsorCompanyIdsFromSession().filter((id) =>
         COMPANY_ID_UUID_RE.test(id),
@@ -456,11 +461,12 @@ export default function CompanyPage({ variant = "default" }: CompanyPageProps = 
   }, [platformAdmin, platformAdminWorkspaceCompanyId, userDetailsRev]);
 
   /**
-   * Settings → Users & Roles. No organization id is passed here.
-   * Platform admins then load every company member. Company admins still
-   * resolve only their own company inside User Management.
+   * Settings → Org Members follows the company selected in the switcher.
    */
-  const settingsMembersOrganizationScope = undefined;
+  const settingsMembersOrganizationScope =
+    workspaceCompanyId && COMPANY_ID_UUID_RE.test(workspaceCompanyId)
+      ? workspaceCompanyId
+      : undefined;
 
   // const handleCompanyDisplayNamePersisted = useCallback(
   //   (name: string) => {

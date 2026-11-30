@@ -261,7 +261,7 @@ export function TopNavBar({ userName: userNameProp }: TopNavBarProps) {
       </div>
       <div className="top_navbar_end">
         <div className="top_navbar_tools">
-          <CompanySwitcher />
+          {mode !== "investing" && !hideModeSwitch ? <CompanySwitcher /> : null}
           <NotificationsNavButton />
           <span className="top_navbar_divider" aria-hidden />
           <div className="top_navbar_user_wrap" ref={wrapRef}>

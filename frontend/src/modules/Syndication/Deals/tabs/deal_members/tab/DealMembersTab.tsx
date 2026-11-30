@@ -325,7 +325,9 @@ interface DealMembersTabProps {
   onDeleteMember: (
     row: DealInvestorRow,
     subject?: "member" | "team_member",
-  ) => void
+    removal?: { action: "remove_investment" | "remove_investor"; reason: string },
+    moveInvestorsToUserId?: string,
+  ) => void | Promise<void>
   /** Opens read-only details (e.g. after refetching roster). */
   onViewMember: (row: DealInvestorRow, rosterKind: DealRosterKind) => void
   /** Increment to refetch rows after add/edit from the shared investor modal. */
@@ -835,6 +837,7 @@ export function DealMembersTab({
         <div className="deal_members_actions_cell">
           <DealMemberRowActions
             row={r}
+            dealId={dealId}
             removalSubject={
               rosterKind === "general_partners" ? "team_member" : "member"
             }
@@ -857,10 +860,12 @@ export function DealMembersTab({
             onEdit={onEditMember}
             onCopyLink={onCopyMemberOfferingLink}
             onSendInvite={onSendMemberInvitationMail}
-            onDelete={(row) =>
+            onDelete={(row, _removal, moveInvestorsToUserId) =>
               onDeleteMember(
                 row,
                 rosterKind === "general_partners" ? "team_member" : "member",
+                undefined,
+                moveInvestorsToUserId,
               )
             }
             orgStyleRemoveConfirm={rosterKind === "deal_members"}

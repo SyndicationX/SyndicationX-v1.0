@@ -15,13 +15,16 @@ import { cardCompactAmountOrDash } from "../../../common/components/card-compact
 import { usePortalMode } from "@/modules/Investing/context/PortalModeContext"
 import { InvestingDashboardPage } from "@/modules/Investing/pages/dashboard"
 import { SyndicatingDealsSection } from "../Deals/SyndicatingDealsSection"
+import { getSessionOrganizationCompanyId } from "@/common/auth/sessionOrganization"
+import { isPlatformAdmin } from "@/common/auth/roleUtils"
 import { loadSyndicationDashboardSummary } from "./syndicationDashboardData"
 import "../usermanagement/user_management.css"
 import "./sponsor-dashboard.css"
 
 function SyndicatingDashboard() {
+  const workspaceOrganizationId = getSessionOrganizationCompanyId() ?? ""
   const { data: summary, isLoading: loading } = useCachedResource({
-    key: "syndication-dashboard-summary",
+    key: `syndication-dashboard-summary:${workspaceOrganizationId}`,
     fetcher: loadSyndicationDashboardSummary,
   })
 
@@ -80,7 +83,7 @@ function SyndicatingDashboard() {
           description={
             summary != null ? formatCount(summary.contactsCount) : "—"
           }
-          hintTitle="Same list as the Contacts page for your account."
+          hintTitle="Contacts for the organization selected in the switcher."
         />
         <ToolStyleCard
           variant="metric"
@@ -90,7 +93,11 @@ function SyndicatingDashboard() {
           description={
             summary != null ? formatCount(summary.reviewsCount) : "—"
           }
-          hintTitle="Feedback you have submitted."
+          hintTitle={
+            isPlatformAdmin()
+              ? "Feedback submitted by people in the selected organization."
+              : "Feedback you have submitted."
+          }
         />
       </section>
 

@@ -9,6 +9,7 @@ import {
   isPlatformAdminRole,
 } from "../../constants/roles.js";
 import { viewerIsDealSponsorOnAnyDeal } from "../../services/deal/dealMemberScope.service.js";
+import { requestedOrganizationIdFromRequest } from "../../services/org/orgResolution.service.js";
 import { listDealIdsFromSponsorDealMemberForEmail } from "../../services/investing/lpInvestorAccess.service.js";
 import {
   FEEDBACK_STATUS_PENDING,
@@ -209,8 +210,9 @@ export async function getPendingFeedbackCountHandler(
   const ctx = await requireFeedbackUser(req, res);
   if (!ctx) return;
   try {
-    const pendingCount = isPlatformAdminRole(actorRole(ctx.actor, ctx.jwtUser))
-      ? await countPendingFeedback()
+    const platformAdmin = isPlatformAdminRole(actorRole(ctx.actor, ctx.jwtUser));
+    const pendingCount = platformAdmin
+      ? await countPendingFeedback(requestedOrganizationIdFromRequest(req))
       : await countPendingFeedbackForUser(ctx.actor.id);
     res.status(200).json({ pendingCount });
   } catch (err) {
@@ -377,9 +379,10 @@ export async function getFeedbackListHandler(
 
   try {
     const status = parseStatus(req.query.status);
+    const organizationId = requestedOrganizationIdFromRequest(req);
     const pageQuery = parsePageQuery(req, { defaultSortId: "createdAt" });
     if (!pageQuery.paginated) {
-      const items = await listFeedbackForAdmin(status);
+      const items = await listFeedbackForAdmin(status, organizationId);
       res.status(200).json({ items, ...pageEnvelope(pageQuery, items.length) });
       return;
     }
@@ -391,8 +394,9 @@ export async function getFeedbackListHandler(
         sortDir: pageQuery.sortDir,
         limit: pageQuery.pageSize,
         offset: pageQuery.offset,
+        organizationId,
       }),
-      countFeedbackByStatus(pageQuery.search),
+      countFeedbackByStatus(pageQuery.search, organizationId),
     ]);
     res
       .status(200)
@@ -475,9 +479,13 @@ export async function getMyFeedbackAlertsHandler(
   const ctx = await requireFeedbackUser(req, res);
   if (!ctx) return;
   try {
+    const platformAdmin = isPlatformAdminRole(actorRole(ctx.actor, ctx.jwtUser));
     const items = await listFeedbackAlertsForUser({
       userId: ctx.actor.id,
-      isPlatformAdmin: isPlatformAdminRole(actorRole(ctx.actor, ctx.jwtUser)),
+      isPlatformAdmin: platformAdmin,
+      organizationId: platformAdmin
+        ? requestedOrganizationIdFromRequest(req)
+        : null,
     });
     res.status(200).json({ items });
   } catch (err) {

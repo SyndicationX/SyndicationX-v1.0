@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sponsorRoleForNewGeneralPartner } from "../src/services/deal/dealInvestorSponsor.service.js";
+import {
+  keepSponsorsStillOnDeal,
+  sponsorRoleForNewGeneralPartner,
+} from "../src/services/deal/dealInvestorSponsor.service.js";
 
 test("a new sponsor keeps the previous sponsor's General Partners role", () => {
   assert.equal(
@@ -33,6 +36,20 @@ test("someone already on General Partners keeps their current role", () => {
       nextAlreadyOnRoster: true,
     }),
     null,
+  );
+});
+
+test("a sponsor removed from the deal is left out of the move list", () => {
+  const staff = [
+    { id: "removed-admin" },
+    { id: "still-on-deal" },
+    { id: "never-a-sponsor" },
+  ];
+  const onDeal = new Set(["still-on-deal", "person-being-removed"]);
+  const removing = new Set(["person-being-removed"]);
+  assert.deepEqual(
+    keepSponsorsStillOnDeal(staff, onDeal, removing).map((row) => row.id),
+    ["still-on-deal"],
   );
 });
 

@@ -3,7 +3,11 @@ import { FormTooltip } from "../../../../../common/components/form-tooltip/FormT
 import { useCallback, useEffect, useId, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import type { DealDetailApi } from "../../api/dealsApi"
-import type { ViewerDealMemberRole } from "../../utils/dealDetailTabVisibility"
+import { isCompanyAdmin, isPlatformAdmin } from "../../../../../common/auth/roleUtils"
+import {
+  viewerCanEditDealSecTypeAndCloseDate,
+  type ViewerDealMemberRole,
+} from "../../utils/dealDetailTabVisibility"
 import { CoSponsorEmailInterceptCard } from "./CoSponsorEmailInterceptCard"
 import {
   OFFERING_DETAILS_ACCORDION_SECTION_ORDER,
@@ -167,6 +171,12 @@ export function DealOfferingDetailsTab({
           <OfferingOverviewSection
             detail={detail}
             onSaved={(d) => handleSectionSaved("overview", d)}
+            canEditSecTypeAndCloseDate={
+              !viewOnly &&
+              viewerCanEditDealSecTypeAndCloseDate(viewerDealMemberRole, {
+                isWorkspaceAdmin: isCompanyAdmin() || isPlatformAdmin(),
+              })
+            }
           />
         )
       case "offering_information":

@@ -454,14 +454,18 @@
   flex-direction: column;
   height: auto;
   min-height: 22.5rem;
+  container-type: inline-size;
+  container-name: deal-card;
 }
 
 .deal_card_prestige_hero {
   position: relative;
-  flex: 0 0 auto;
-  min-height: 12rem;
-  aspect-ratio: 16 / 9;
-  max-height: 16rem;
+  /* Explicit height: aspect-ratio + max-height left a white strip in the flex column
+     (layout reserved 16:9 while the box painted only up to 16rem). */
+  flex: 0 0 clamp(12rem, calc(100cqi * 9 / 16), 16rem);
+  width: 100%;
+  height: clamp(12rem, calc(100cqi * 9 / 16), 16rem);
+  min-height: 0;
   overflow: hidden;
   background: var(--portal-primary-soft);
 }

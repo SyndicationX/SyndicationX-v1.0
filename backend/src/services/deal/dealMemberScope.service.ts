@@ -1101,6 +1101,21 @@ export async function isPortalUserCoSponsorOnDeal(
   return role === "co_sponsor";
 }
 
+/**
+ * Offering overview SEC type and close date: lead sponsor, admin sponsor,
+ * company admin, or platform admin.
+ */
+export async function viewerMayEditDealSecTypeAndCloseDate(
+  dealId: string,
+  userId: string,
+  actorRole: string | null | undefined,
+): Promise<boolean> {
+  if (isPlatformAdminRole(actorRole) || isCompanyAdminRole(actorRole)) {
+    return true;
+  }
+  return isPortalUserLeadOrAdminSponsorOnDeal(dealId, userId);
+}
+
 /** True when the portal user is Lead Sponsor or Admin sponsor on this deal. */
 export async function isPortalUserLeadOrAdminSponsorOnDeal(
   dealId: string,

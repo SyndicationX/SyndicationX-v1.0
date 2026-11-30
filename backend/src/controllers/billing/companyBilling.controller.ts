@@ -151,8 +151,8 @@ export async function getCompanyBilling(
 /**
  * POST /companies/:companyId/billing/checkout
  * Body: {
- *   planId: "starter" | "running" | "growth",
- *   seatBand?: "5" | "10" | "10plus",
+ *   planId: "starter" | "running" | "growth" | "custom_starter" | "custom_running" | "custom_growth",
+ *   seatBand?: "5" | "10" | "10plus" | "25",
  *   billingCycle: "monthly" | "annual" | "annually" | "yearly",
  *   dealId: uuid
  * }

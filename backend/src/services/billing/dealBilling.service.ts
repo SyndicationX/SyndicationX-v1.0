@@ -2262,6 +2262,7 @@ const PACKAGE_SEAT_RANK: Record<StripeBillingSeatBand, number> = {
   "5": 1,
   "10": 2,
   "10plus": 3,
+  "25": 4,
 };
 
 /**

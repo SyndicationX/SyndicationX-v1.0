@@ -7,6 +7,11 @@
  *   STARTER_10_PLUS_MONTH_PRICING / STARTER_10_PLUS_YEARLY_PRICING
  *   (same for RUNNING_*, GROWTH_*)
  *
+ * Custom 25+ package Price IDs:
+ *   CUSTOM_STARTER_25_MONTH_PRICING / CUSTOM_STARTER_25_YEARLY_PRICING
+ *   CUSTOM_RUNNING_STARTER_25_MONTH_PRICING / CUSTOM_RUNNING_STARTER_25_YEARLY_PRICING
+ *   CUSTOM_GROWTH_STARTER_25_MONTH_PRICING / CUSTOM_GROWTH_STARTER_25_YEARLY_PRICING
+ *
  * Legacy flat Price IDs (fallback when a seat-band var is unset):
  *   STARTER_MONTH_PRICING / STARTER_YEARLY_PRICING
  *   RUNNING_MONTH_PRICING / RUNNING_YEARLY_PRICING
@@ -19,7 +24,7 @@
 
 export type StripeBillingPlanId = "starter" | "running" | "growth";
 export type StripeBillingCycle = "monthly" | "annual";
-export type StripeBillingSeatBand = "5" | "10" | "10plus";
+export type StripeBillingSeatBand = "5" | "10" | "10plus" | "25";
 
 /** Included company users (team members) per deal plan. Extra users are $10 each. */
 export const INCLUDED_COMPANY_USERS_BY_PLAN: Record<
@@ -61,13 +66,33 @@ export const STRIPE_BILLING_SEAT_BANDS: readonly StripeBillingSeatBand[] = [
   "5",
   "10",
   "10plus",
+  "25",
 ] as const;
 
-/** Env suffix for each seat band (STARTER_10_PLUS_MONTH_PRICING). */
-const SEAT_ENV_SUFFIX: Record<StripeBillingSeatBand, string> = {
+/** Env suffix for each self-serve seat band (STARTER_10_PLUS_MONTH_PRICING). */
+const SEAT_ENV_SUFFIX: Record<Exclude<StripeBillingSeatBand, "25">, string> = {
   "5": "5",
   "10": "10",
   "10plus": "10_PLUS",
+};
+
+/** Custom 25+ package. Names match the variables already set in backend/.env.local. */
+const CUSTOM_25_ENV: Record<
+  StripeBillingPlanId,
+  Record<StripeBillingCycle, string>
+> = {
+  starter: {
+    monthly: "CUSTOM_STARTER_25_MONTH_PRICING",
+    annual: "CUSTOM_STARTER_25_YEARLY_PRICING",
+  },
+  running: {
+    monthly: "CUSTOM_RUNNING_STARTER_25_MONTH_PRICING",
+    annual: "CUSTOM_RUNNING_STARTER_25_YEARLY_PRICING",
+  },
+  growth: {
+    monthly: "CUSTOM_GROWTH_STARTER_25_MONTH_PRICING",
+    annual: "CUSTOM_GROWTH_STARTER_25_YEARLY_PRICING",
+  },
 };
 
 type CyclePriceMap = Record<StripeBillingCycle, string | null>;
@@ -96,6 +121,7 @@ function seatPriceEnvName(
   seatBand: StripeBillingSeatBand,
   cycle: StripeBillingCycle,
 ): string {
+  if (seatBand === "25") return CUSTOM_25_ENV[planId][cycle];
   const plan = planId.toUpperCase();
   const seat = SEAT_ENV_SUFFIX[seatBand];
   const cyclePart = cycle === "monthly" ? "MONTH" : "YEARLY";
@@ -116,6 +142,7 @@ function emptySeatPriceMap(): SeatPriceMap {
     "5": { monthly: null, annual: null },
     "10": { monthly: null, annual: null },
     "10plus": { monthly: null, annual: null },
+    "25": { monthly: null, annual: null },
   };
 }
 
@@ -130,6 +157,13 @@ function buildPriceMap(): StripeConfig["prices"] {
     const legacyMonthly = envPrice(legacyPriceEnvName(planId, "monthly"));
     const legacyAnnual = envPrice(legacyPriceEnvName(planId, "annual"));
     for (const seatBand of STRIPE_BILLING_SEAT_BANDS) {
+      if (seatBand === "25") {
+        prices[planId][seatBand] = {
+          monthly: envPrice(seatPriceEnvName(planId, seatBand, "monthly")),
+          annual: envPrice(seatPriceEnvName(planId, seatBand, "annual")),
+        };
+        continue;
+      }
       prices[planId][seatBand] = {
         monthly:
           envPrice(seatPriceEnvName(planId, seatBand, "monthly")) ??
@@ -187,6 +221,37 @@ export function normalizeBillingSeatBand(
   ) {
     return "10plus";
   }
+  if (
+    s === "25" ||
+    s === "25plus" ||
+    s === "25+" ||
+    s === "25_plus" ||
+    s === "25-plus" ||
+    s === "custom" ||
+    s === "custom25" ||
+    s === "custom_25"
+  ) {
+    return "25";
+  }
+  return null;
+}
+
+/**
+ * Custom package ids from a pay button.
+ * `custom_starter`, `custom_running_starter_25`, and `custom_growth_starter_25`
+ * all select that plan's 25+ Stripe price.
+ */
+export function customPlanFromId(
+  raw: string | null | undefined,
+): { planId: StripeBillingPlanId; seatBand: "25" } | null {
+  const s = String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_");
+  if (!s.startsWith("custom")) return null;
+  if (s.includes("growth")) return { planId: "growth", seatBand: "25" };
+  if (s.includes("running")) return { planId: "running", seatBand: "25" };
+  if (s.includes("starter")) return { planId: "starter", seatBand: "25" };
   return null;
 }
 

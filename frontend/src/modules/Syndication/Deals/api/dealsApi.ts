@@ -524,8 +524,8 @@ export async function fetchDealsList(options?: {
   /** Syndication org deals plus deals where the user is on the roster (`assigning_deal_user`). */
   includeParticipantDeals?: boolean
   /**
-   * Scope to one customer org (platform admin drill-in). Omit on the main dashboard
-   * so platform admins receive the full deal roster.
+   * Scope the syndicating list to one company. Defaults to the selected workspace
+   * organization, including for platform admins.
    */
   organizationId?: string
   force?: boolean
@@ -537,14 +537,11 @@ export async function fetchDealsList(options?: {
   if (includeParticipantDeals) {
     params.set("includeParticipantDeals", "1")
   } else {
-    const explicitOrg = options?.organizationId?.trim()
-    if (explicitOrg && isAccessibleCompanyId(explicitOrg)) {
-      params.set("organizationId", explicitOrg)
-    } else if (!isPlatformAdmin()) {
-      const activeOrg = organizationIdQueryParam()
-      if (activeOrg && isAccessibleCompanyId(activeOrg)) {
-        params.set("organizationId", activeOrg)
-      }
+    const explicitOrg = options?.organizationId?.trim() || ""
+    const activeOrg = organizationIdQueryParam() || ""
+    const org = explicitOrg || activeOrg
+    if (org && (isPlatformAdmin() || isAccessibleCompanyId(org))) {
+      params.set("organizationId", org)
     }
   }
   const cacheKey = `${includeParticipantDeals ? "1" : "0"}|${params.toString()}`
@@ -1638,6 +1635,10 @@ export type OfferingOverviewPayload = {
   dealType: string
   offeringOverviewAssetIds: string[]
   offeringOverviewClassId?: string | null
+  /** Sent only when an admin or lead sponsor changes SEC type. */
+  secType?: string
+  /** `YYYY-MM-DD`, or null to clear. Sent only when an admin or lead sponsor changes it. */
+  closeDate?: string | null
 }
 
 export async function patchDealOfferingOverview(
@@ -1670,6 +1671,12 @@ export async function patchDealOfferingOverview(
             ? {
                 offering_overview_class_id: payload.offeringOverviewClassId,
               }
+            : {}),
+          ...(payload.secType !== undefined
+            ? { sec_type: payload.secType }
+            : {}),
+          ...(payload.closeDate !== undefined
+            ? { close_date: payload.closeDate }
             : {}),
         }),
       },
@@ -5334,17 +5341,95 @@ export async function postDealDocumentSharedNotification(
 /**
  * DELETE `/deals/:dealId/members/:rowId` — `rowId` is a `deal_investment` id or `deal_member` id from the roster API.
  */
+export type SponsorRemovalChoice = {
+  userId: string
+  displayName: string
+  email: string
+  roleLabel: string
+}
+
+export type SponsorRemovalMoveOptions = {
+  investorCount: number
+  companyName: string
+  usingFallback: boolean
+  sponsors: SponsorRemovalChoice[]
+}
+
+/** GET `/deals/:dealId/members/:rowId/sponsor-removal-options` */
+export async function fetchSponsorRemovalMoveOptions(
+  dealId: string,
+  rowId: string,
+): Promise<
+  { ok: true; options: SponsorRemovalMoveOptions } | { ok: false; message: string }
+> {
+  const base = getApiV1Base()
+  if (!base) {
+    return { ok: false, message: "API base URL is not configured" }
+  }
+  try {
+    const res = await fetch(
+      `${base}/deals/${encodeURIComponent(dealId)}/members/${encodeURIComponent(rowId)}/sponsor-removal-options`,
+      { headers: { ...authHeaders() }, credentials: "include" },
+    )
+    const data = (await res.json().catch(() => ({}))) as {
+      message?: unknown
+      investorCount?: unknown
+      companyName?: unknown
+      usingFallback?: unknown
+      sponsors?: unknown
+    }
+    if (!res.ok) {
+      const msg = data.message != null ? String(data.message) : res.statusText
+      return { ok: false, message: msg || "Could not load sponsors" }
+    }
+    const sponsors = Array.isArray(data.sponsors)
+      ? data.sponsors.flatMap((row) => {
+          if (!row || typeof row !== "object") return []
+          const rec = row as Record<string, unknown>
+          const userId = String(rec.userId ?? "").trim()
+          if (!userId) return []
+          return [
+            {
+              userId,
+              displayName: String(rec.displayName ?? "").trim() || "Sponsor",
+              email: String(rec.email ?? "").trim(),
+              roleLabel: String(rec.roleLabel ?? "").trim(),
+            },
+          ]
+        })
+      : []
+    const investorCount = Number(data.investorCount)
+    return {
+      ok: true,
+      options: {
+        investorCount: Number.isFinite(investorCount) ? investorCount : 0,
+        companyName: String(data.companyName ?? "").trim(),
+        usingFallback: data.usingFallback === true,
+        sponsors,
+      },
+    }
+  } catch {
+    return { ok: false, message: "Network error" }
+  }
+}
+
 export async function deleteDealMemberRoster(
   dealId: string,
   rowId: string,
   scope?: "team_member",
+  moveInvestorsToUserId?: string,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   const base = getApiV1Base()
   if (!base) {
     return { ok: false, message: "API base URL is not configured" }
   }
   try {
-    const scopeQuery = scope === "team_member" ? "?scope=team_member" : ""
+    const params = new URLSearchParams()
+    if (scope === "team_member") params.set("scope", "team_member")
+    const moveTo = String(moveInvestorsToUserId ?? "").trim()
+    if (moveTo) params.set("moveInvestorsTo", moveTo)
+    const query = params.toString()
+    const scopeQuery = query ? `?${query}` : ""
     const res = await fetch(
       `${base}/deals/${encodeURIComponent(dealId)}/members/${encodeURIComponent(rowId)}${scopeQuery}`,
       {
