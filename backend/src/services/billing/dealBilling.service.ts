@@ -41,6 +41,7 @@ import {
   catalogPackagePriceCents,
   nextBillingDateFromPayment,
   paymentCoversRequiredPackage,
+  billingDiscountForCycle,
   couponCheckoutLineCents,
   couponDurationAppliesToOneTime,
   differenceRepeatPriceCents,
@@ -1463,6 +1464,11 @@ export async function createDealStripeSubscription(params: {
     params.cycle,
     extraUserComment,
   );
+  const cycleDiscount = await billingDiscountForCycle(
+    stripe,
+    params.promotionCodeId,
+    params.cycle,
+  );
   const sub = await stripe.subscriptions.create({
       customer: params.customerId,
       items: [
@@ -1473,9 +1479,7 @@ export async function createDealStripeSubscription(params: {
       ...(params.paymentBehavior
         ? { payment_behavior: params.paymentBehavior }
         : {}),
-      ...(params.promotionCodeId
-        ? { discounts: [{ promotion_code: params.promotionCodeId }] }
-        : {}),
+      ...(cycleDiscount ? { discounts: [cycleDiscount] } : {}),
       metadata: {
         companyId: String(params.deal.organizationId ?? ""),
         dealId: String(params.deal.id),
@@ -1545,16 +1549,25 @@ async function chargePaidPlanDifference(params: {
   | { ok: false; message: string; hostedInvoiceUrl?: string }
 > {
   if (params.amountCents <= 0) return { ok: true };
-  let oneTimePromotionCodeId = params.promotionCodeId;
-  if (oneTimePromotionCodeId) {
-    const promo = await params.stripe.promotionCodes.retrieve(
-      oneTimePromotionCodeId,
-      { expand: ["promotion.coupon"] },
-    );
-    const coupon = promo.promotion?.coupon;
-    const duration =
-      coupon && typeof coupon !== "string" ? coupon.duration : "";
-    if (!couponDurationAppliesToOneTime(duration)) oneTimePromotionCodeId = undefined;
+  let oneTimeDiscount = await billingDiscountForCycle(
+    params.stripe,
+    params.promotionCodeId,
+    params.cycle,
+  );
+  if (oneTimeDiscount) {
+    const couponId = "coupon" in oneTimeDiscount ? oneTimeDiscount.coupon : "";
+    const promoId =
+      "promotion_code" in oneTimeDiscount ? oneTimeDiscount.promotion_code : "";
+    const duration = couponId
+      ? (await params.stripe.coupons.retrieve(couponId)).duration
+      : await (async () => {
+          const promo = await params.stripe.promotionCodes.retrieve(promoId, {
+            expand: ["promotion.coupon"],
+          });
+          const coupon = promo.promotion?.coupon;
+          return coupon && typeof coupon !== "string" ? coupon.duration : "";
+        })();
+    if (!couponDurationAppliesToOneTime(duration)) oneTimeDiscount = undefined;
   }
   const item = await params.stripe.invoiceItems.create({
     customer: params.customerId,
@@ -1574,9 +1587,7 @@ async function chargePaidPlanDifference(params: {
     ...(params.paymentMethodId
       ? { default_payment_method: params.paymentMethodId }
       : {}),
-    ...(oneTimePromotionCodeId
-      ? { discounts: [{ promotion_code: oneTimePromotionCodeId }] }
-      : {}),
+    ...(oneTimeDiscount ? { discounts: [oneTimeDiscount] } : {}),
     metadata: {
       dealId: params.dealId,
       dealName: params.dealName,
@@ -1946,6 +1957,7 @@ export async function upgradeDealStripeSubscription(params: {
             differenceCents,
             percentOff: params.percentOff,
             amountOffCents: params.amountOffCents,
+            cycle: params.cycle,
           })
         : null;
     const requestedHold =
@@ -2016,6 +2028,7 @@ export async function upgradeDealStripeSubscription(params: {
             differenceCents,
             percentOff: params.percentOff,
             amountOffCents: params.amountOffCents,
+            cycle: params.cycle,
           }).discountedDifferenceCents;
     const couponChargeCents =
       !params.promotionCodeId || differenceCents == null
@@ -2028,6 +2041,7 @@ export async function upgradeDealStripeSubscription(params: {
                 dueCents: discountedDue ?? 0,
                 percentOff: params.percentOff,
                 amountOffCents: params.amountOffCents,
+                cycle: params.cycle,
               });
     if (chargeDifference && !useHold && couponChargeCents != null) {
       const charged = await chargePaidPlanDifference({
@@ -2118,6 +2132,14 @@ export async function upgradeDealStripeSubscription(params: {
       return [{ price: item.price, quantity }];
     });
     let updated: Stripe.Subscription;
+    const subscriptionDiscount =
+      keepCouponOffSubscription || !couponOnOneTimeInvoice
+        ? undefined
+        : await billingDiscountForCycle(
+            stripe,
+            params.promotionCodeId,
+            params.cycle,
+          );
     if (useHold && holdUntil && billedPriceId !== priceId) {
       await scheduleCouponHoldPrice({
         stripe,
@@ -2140,10 +2162,10 @@ export async function upgradeDealStripeSubscription(params: {
         items: subscriptionItems,
         proration_behavior: differenceCents == null ? "always_invoice" : "none",
         payment_behavior: "pending_if_incomplete",
-        ...(keepCouponOffSubscription || !couponOnOneTimeInvoice
-          ? { discounts: "" }
-          : params.promotionCodeId
-            ? { discounts: [{ promotion_code: params.promotionCodeId }] }
+        ...(subscriptionDiscount
+          ? { discounts: [subscriptionDiscount] }
+          : keepCouponOffSubscription || !couponOnOneTimeInvoice
+            ? { discounts: "" }
             : {}),
         metadata: subscriptionMetadata,
         expand: ["latest_invoice"],

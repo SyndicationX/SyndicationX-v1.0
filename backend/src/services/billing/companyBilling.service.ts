@@ -44,6 +44,7 @@ import {
   restoreSubscriptionToSnapshot,
 } from "./dealBilling.service.js";
 import {
+  billingDiscountForCycle,
   catalogPackagePriceCents,
   countDealCoGps,
   couponCheckoutLineCents,
@@ -1112,14 +1113,20 @@ async function redeemCoveredDifferenceCoupon(params: {
   metadata: Record<string, string>;
   /** Subtracted after the coupon, so a covered package invoices at $0. */
   creditCents?: number;
+  cycle?: string | null;
 }): Promise<{ ok: true } | { ok: false; message: string }> {
+  const discount = await billingDiscountForCycle(
+    params.stripe,
+    params.promotionCodeId,
+    params.cycle,
+  );
   const item = await params.stripe.invoiceItems.create({
     customer: params.customerId,
     amount: params.amountCents,
     currency: "usd",
     description: params.description,
     metadata: params.metadata,
-    discounts: [{ promotion_code: params.promotionCodeId }],
+    ...(discount ? { discounts: [discount] } : {}),
   });
   let creditId = "";
   if (params.creditCents != null && params.creditCents > 0) {
@@ -1464,6 +1471,7 @@ export async function createCompanyCheckoutSession(params: {
             differenceCents,
             percentOff: promotion.preview.percentOff,
             amountOffCents: promotion.preview.amountOffCents,
+            cycle: upgradeCycle,
           })
         : null;
       const upgradeMetadata: Record<string, string> = {
@@ -1533,6 +1541,7 @@ export async function createCompanyCheckoutSession(params: {
             amountCents: (paidCents ?? 0) + differenceCents,
             creditCents: priced.repeatPriceCents,
             promotionCodeId,
+            cycle: upgradeCycle,
             description: `Upgrade difference for ${deal.dealName?.trim() || "this deal"}`,
             metadata: upgradeMetadata,
           });
@@ -1562,8 +1571,13 @@ export async function createCompanyCheckoutSession(params: {
               dueCents: netDue,
               percentOff: promotion.preview.percentOff,
               amountOffCents: promotion.preview.amountOffCents,
+              cycle: upgradeCycle,
             })
           : netDue;
+      const upgradeDiscount =
+        oneTimeCoupon && promotionCodeId
+          ? await billingDiscountForCycle(stripe, promotionCodeId, upgradeCycle)
+          : undefined;
       const session = await stripe.checkout.sessions.create({
         mode: "payment",
         customer: checkoutCustomerId,
@@ -1590,9 +1604,7 @@ export async function createCompanyCheckoutSession(params: {
           description: `Upgrade difference for ${deal.dealName?.trim() || "this deal"}`,
           metadata: upgradeMetadata,
         },
-        ...(oneTimeCoupon && promotionCodeId
-          ? { discounts: [{ promotion_code: promotionCodeId }] }
-          : {}),
+        ...(upgradeDiscount ? { discounts: [upgradeDiscount] } : {}),
       });
       if (!session.url) {
         return {
@@ -1635,6 +1647,11 @@ export async function createCompanyCheckoutSession(params: {
       customerId,
       cid,
       params.actorUserId,
+    );
+    const checkoutDiscount = await billingDiscountForCycle(
+      stripe,
+      promotionCodeId,
+      cycle,
     );
     const session = await stripe.checkout.sessions.create({
       mode: "subscription",
@@ -1684,8 +1701,8 @@ export async function createCompanyCheckoutSession(params: {
           },
         },
       },
-      ...(promotionCodeId
-        ? { discounts: [{ promotion_code: promotionCodeId }] }
+      ...(checkoutDiscount
+        ? { discounts: [checkoutDiscount] }
         : { allow_promotion_codes: true }),
     });
 

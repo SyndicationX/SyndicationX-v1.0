@@ -176,23 +176,34 @@ export function priceGapCents(
   return Math.max(0, Math.round(nextCents) - Math.round(paidCents));
 }
 
+/** Yearly amount coupons subtract the coupon. Monthly subtracts one tenth. */
+export function amountOffCentsForCycle(
+  amountOffCents: number | null | undefined,
+  cycle: string | null | undefined,
+): number | null {
+  if (amountOffCents == null || !Number.isFinite(amountOffCents)) return null;
+  const cents = Math.round(amountOffCents);
+  if (cents <= 0) return cents;
+  const text = String(cycle ?? "").trim();
+  if (!text || /annual|year|\/yr/i.test(text)) return cents;
+  return Math.round(cents / 10);
+}
+
 /** Difference after a percent or amount coupon. The coupon applies only to the gap. */
 export function discountedDifferenceCents(
   differenceCents: number,
   percentOff: number | null | undefined,
   amountOffCents: number | null | undefined,
+  cycle?: string | null,
 ): number {
   const amount = Math.max(0, Math.round(differenceCents));
   if (percentOff != null && Number.isFinite(percentOff)) {
     const percent = Math.min(100, Math.max(0, percentOff));
     return Math.max(0, Math.round((amount * (100 - percent)) / 100));
   }
-  if (
-    amountOffCents != null &&
-    Number.isFinite(amountOffCents) &&
-    amountOffCents > 0
-  ) {
-    return Math.max(0, amount - Math.round(amountOffCents));
+  const off = amountOffCentsForCycle(amountOffCents, cycle);
+  if (off != null && off > 0) {
+    return Math.max(0, amount - off);
   }
   return amount;
 }
@@ -209,6 +220,7 @@ export function differenceRepeatPriceCents(params: {
   differenceCents: number;
   percentOff?: number | null;
   amountOffCents?: number | null;
+  cycle?: string | null;
 }): { discountedDifferenceCents: number; repeatPriceCents: number } {
   const paid = Math.max(0, Math.round(params.paidCents));
   const full = paid + Math.max(0, Math.round(params.differenceCents));
@@ -216,6 +228,7 @@ export function differenceRepeatPriceCents(params: {
     full,
     params.percentOff,
     params.amountOffCents,
+    params.cycle,
   );
   return {
     discountedDifferenceCents: Math.max(0, discountedFull - paid),
@@ -237,6 +250,7 @@ export function couponCheckoutLineCents(params: {
   dueCents: number;
   percentOff?: number | null;
   amountOffCents?: number | null;
+  cycle?: string | null;
 }): number {
   const due = Math.max(0, Math.round(params.dueCents));
   const percent = params.percentOff;
@@ -248,14 +262,77 @@ export function couponCheckoutLineCents(params: {
     }
     return estimate;
   }
-  if (
-    params.amountOffCents != null &&
-    Number.isFinite(params.amountOffCents) &&
-    params.amountOffCents > 0
-  ) {
-    return due + Math.round(params.amountOffCents);
+  const off = amountOffCentsForCycle(params.amountOffCents, params.cycle);
+  if (off != null && off > 0) {
+    return due + off;
   }
   return due;
+}
+
+export type BillingStripeDiscount =
+  | { promotion_code: string }
+  | { coupon: string };
+
+function monthlyAmountCouponId(sourceCouponId: string, amountOffCents: number): string {
+  let hash = 0;
+  const key = `${sourceCouponId}:${amountOffCents}`;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 33 + key.charCodeAt(i)) >>> 0;
+  }
+  return `m10_${hash.toString(16)}_${amountOffCents}`;
+}
+
+/**
+ * Amount coupons are stored as the yearly discount.
+ * Monthly checkout uses a coupon for one tenth of that amount.
+ * Percent coupons stay on the promotion code.
+ */
+export async function billingDiscountForCycle(
+  stripe: Stripe,
+  promotionCodeId: string | undefined,
+  cycle: string | null | undefined,
+): Promise<BillingStripeDiscount | undefined> {
+  const promoId = String(promotionCodeId ?? "").trim();
+  if (!promoId) return undefined;
+  const cycleText = String(cycle ?? "").trim();
+  if (!cycleText || /annual|year|\/yr/i.test(cycleText)) {
+    return { promotion_code: promoId };
+  }
+  const promo = await stripe.promotionCodes.retrieve(promoId, {
+    expand: ["promotion.coupon"],
+  });
+  const coupon = promo.promotion?.coupon;
+  if (!coupon || typeof coupon === "string" || coupon.percent_off != null) {
+    return { promotion_code: promoId };
+  }
+  const full = coupon.amount_off;
+  const scaled = amountOffCentsForCycle(full, cycle);
+  if (scaled == null || full == null || scaled === full || scaled <= 0) {
+    return { promotion_code: promoId };
+  }
+  const id = monthlyAmountCouponId(coupon.id, scaled);
+  try {
+    const existing = await stripe.coupons.retrieve(id);
+    if (existing.valid && existing.amount_off === scaled) return { coupon: existing.id };
+  } catch {
+    /* create below */
+  }
+  const created = await stripe.coupons.create({
+    id,
+    name: coupon.name ? `${coupon.name} monthly` : "Monthly amount coupon",
+    amount_off: scaled,
+    currency: coupon.currency ?? "usd",
+    duration: coupon.duration,
+    ...(coupon.duration === "repeating" && coupon.duration_in_months
+      ? { duration_in_months: coupon.duration_in_months }
+      : {}),
+    metadata: {
+      sourceCouponId: coupon.id,
+      billingCycle: "monthly",
+      amountScale: "tenth",
+    },
+  });
+  return { coupon: created.id };
 }
 
 const platformPriceIds = new Map<string, string>();

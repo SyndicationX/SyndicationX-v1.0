@@ -2886,6 +2886,7 @@ export function AddInvestmentModal({
                 setSeatUpgradeOpen(false)
               }}
             >
+              <X size={16} strokeWidth={2} aria-hidden />
               Close
             </button>
             <button
@@ -2903,6 +2904,7 @@ export function AddInvestmentModal({
                 )
               }}
             >
+              <DollarSign size={16} strokeWidth={2} aria-hidden />
               Update plan
             </button>
           </div>

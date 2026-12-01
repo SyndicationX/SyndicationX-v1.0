@@ -132,16 +132,29 @@ function formatDiscountAmount(amount: number): string {
   });
 }
 
+function appliedAmountOffCents(
+  amountOffCents: number,
+  cycle: string | null | undefined,
+): number {
+  const text = String(cycle ?? "");
+  if (/month|\/mo/i.test(text) && !/annual|year|\/yr/i.test(text)) {
+    return amountOffCents / 10;
+  }
+  return amountOffCents;
+}
+
 function couponPrice(
   listPrice: number,
   coupon: BillingCouponPreview | null,
+  cycle?: string | null,
 ): number {
   if (!coupon) return listPrice;
   if (coupon.percentOff != null) {
     return Math.max(0, Math.round(listPrice * (100 - coupon.percentOff)) / 100);
   }
   if (coupon.amountOffCents != null) {
-    return Math.max(0, Math.round(listPrice * 100 - coupon.amountOffCents) / 100);
+    const off = appliedAmountOffCents(coupon.amountOffCents, cycle);
+    return Math.max(0, Math.round(listPrice * 100 - off) / 100);
   }
   return listPrice;
 }
@@ -153,11 +166,12 @@ function repeatingDealPriceNote(params: {
   difference: number | null;
   fullPrice: number | null;
   suffix: string;
+  cycle?: string | null;
 }): string | null {
-  const { coupon, paid, difference, fullPrice, suffix } = params;
+  const { coupon, paid, difference, fullPrice, suffix, cycle } = params;
   if (!coupon || paid == null || difference == null || fullPrice == null) return null;
   if (coupon.duration !== "repeating" && coupon.duration !== "forever") return null;
-  const hold = couponPrice(fullPrice, coupon);
+  const hold = couponPrice(fullPrice, coupon, cycle ?? suffix);
   const holdLabel = `$${formatDiscountAmount(hold)}${suffix}`;
   const fullLabel = `$${formatPlanPrice(fullPrice)}${suffix}`;
   if (coupon.duration === "forever") {
@@ -1422,8 +1436,8 @@ function BillingPayCouponModal({
     listPrice == null
       ? null
       : coupon && paidAlready != null && renewsAt != null
-        ? Math.max(0, couponPrice(renewsAt, coupon) - paidAlready)
-        : couponPrice(listPrice, coupon);
+        ? Math.max(0, couponPrice(renewsAt, coupon, period) - paidAlready)
+        : couponPrice(listPrice, coupon, period);
   const repeatNote = repeatingDealPriceNote({
     coupon,
     paid: paidAlready ?? null,
@@ -1536,7 +1550,9 @@ function BillingPayCouponModal({
                     maximumFractionDigits: 2,
                   })}% off`
                 : coupon.amountOffCents != null
-                  ? ` · $${formatPlanPrice(coupon.amountOffCents / 100)} off`
+                  ? ` · $${formatPlanPrice(
+                      appliedAmountOffCents(coupon.amountOffCents, period) / 100,
+                    )} off`
                   : ""}
             </p>
           ) : null}
@@ -2856,9 +2872,9 @@ function BillingPricingPanel({
             differenceDue != null && appliedCoupon
               ? Math.max(
                   0,
-                  couponPrice(listPrice, appliedCoupon) - (paidAlready ?? 0),
+                  couponPrice(listPrice, appliedCoupon, displayCycle) - (paidAlready ?? 0),
                 )
-              : couponPrice(chargeList, appliedCoupon);
+              : couponPrice(chargeList, appliedCoupon, displayCycle);
           const priceSuffix =
             differenceDue != null
               ? " due now"
@@ -2964,6 +2980,7 @@ function BillingPricingPanel({
                       difference: differenceDue,
                       fullPrice: listPrice,
                       suffix: displayCycle === "monthly" ? "/mo" : "/yr",
+                      cycle: displayCycle,
                     }) ??
                       `Renews at $${formatPlanPrice(listPrice)}${
                         displayCycle === "monthly" ? "/mo" : "/yr"
