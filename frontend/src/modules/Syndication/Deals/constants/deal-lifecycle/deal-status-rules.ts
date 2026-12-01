@@ -132,7 +132,11 @@ export function canInvestorAccessPublicOffering(
   offeringStatus: string | null | undefined,
 ): boolean {
   const stage = normalizeDealStageCanonical(dealStage)
-  if (stage === "draft") return false
+  if (stage === "draft") {
+    const effective = effectiveOfferingStatusForAccess(dealStage, offeringStatus)
+    if (!effective) return true
+    return getDealStatusRules(effective).canAccessOffering
+  }
   const effective = effectiveOfferingStatusForAccess(dealStage, offeringStatus)
   if (!effective) return false
   return getDealStatusRules(effective).canAccessOffering
@@ -149,12 +153,12 @@ export function canInvestorInvest(
   )
 }
 
-/** Investor dashboard Opportunities tab — preview-only or open for investment. */
+/** Investor dashboard Opportunities tab — preview-only or open for investment. Draft stage is an opportunity until the deal leaves Draft. */
 export function isInvestorDashboardOpportunityOffering(
   dealStage: string | null | undefined,
   offeringStatus: string | null | undefined,
 ): boolean {
-  if (normalizeDealStageCanonical(dealStage) === "draft") return false
+  if (normalizeDealStageCanonical(dealStage) === "draft") return true
   const effective = effectiveOfferingStatusForAccess(dealStage, offeringStatus)
   if (!effective) return false
   const rules = getDealStatusRules(effective)

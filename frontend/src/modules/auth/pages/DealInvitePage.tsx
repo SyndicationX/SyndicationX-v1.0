@@ -15,6 +15,7 @@ type VerifyOk = {
   valid: true;
   email: string;
   companyName: string;
+  hideCompanyName?: boolean;
   dealId: string;
   accountExists?: boolean;
 };
@@ -53,6 +54,7 @@ export default function DealInvitePage() {
           valid?: boolean;
           email?: string;
           companyName?: string;
+          hideCompanyName?: boolean;
           dealId?: string;
           accountExists?: boolean;
           message?: string;
@@ -67,10 +69,14 @@ export default function DealInvitePage() {
           );
           return;
         }
+        const hideCompanyName = Boolean(data.hideCompanyName);
         setCtx({
           valid: true,
           email: data.email,
-          companyName: String(data.companyName ?? "").trim() || "—",
+          companyName: hideCompanyName
+            ? ""
+            : String(data.companyName ?? "").trim() || "—",
+          hideCompanyName,
           dealId: data.dealId,
           accountExists: Boolean(data.accountExists),
         });
@@ -195,10 +201,12 @@ export default function DealInvitePage() {
             <Mail size={18} aria-hidden />
             <span>{ctx.email}</span>
           </div>
-          <div className="deal_invite_summary_row">
-            <Building2 size={18} aria-hidden />
-            <span>{ctx.companyName}</span>
-          </div>
+          {ctx.hideCompanyName ? null : (
+            <div className="deal_invite_summary_row">
+              <Building2 size={18} aria-hidden />
+              <span>{ctx.companyName}</span>
+            </div>
+          )}
         </div>
 
         <div className="deal_invite_actions">

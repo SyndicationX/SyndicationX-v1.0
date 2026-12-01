@@ -96,7 +96,7 @@ export function DealOfferingStatusSelect({
         value={value}
         onChange={onChange}
         options={dropdownOptions}
-        placeholder="Select deal status…"
+        placeholder="Select capital raising status…"
         disabled={disabled}
         ariaDescribedBy={ariaDescribedBy}
         triggerContent={

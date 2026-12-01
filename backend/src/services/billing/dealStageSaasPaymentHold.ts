@@ -54,6 +54,11 @@ export function resolveDealStageForSaasPaymentHold(params: {
     return { persistStage: params.requestedStage, pendingDealStage: null };
   }
 
+  // Capital Raising (Coming Soon) is free. Payment starts at Open to Soft Commitment.
+  if (requestedCanon === "capital_raising") {
+    return { persistStage: params.requestedStage, pendingDealStage: null };
+  }
+
   if (isSaasBillableDealStage(requestedCanon)) {
     if (isSaasBillableDealStage(existingCanon) && params.existing) {
       return {

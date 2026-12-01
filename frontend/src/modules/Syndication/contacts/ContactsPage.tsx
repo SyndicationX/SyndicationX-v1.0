@@ -463,14 +463,18 @@ function ContactsPage({
   )
   const workspaceOrganizationId =
     scopedOrganizationId || orgScopeKey.trim()
+  /** Customers drill-in still passes one company. The main list is every company for a platform admin. */
+  const listOrganizationId = platformAdmin
+    ? scopedOrganizationId
+    : workspaceOrganizationId
   const dealStatsOptions = useMemo(
     () =>
-      workspaceOrganizationId
-        ? { organizationId: workspaceOrganizationId }
+      listOrganizationId
+        ? { organizationId: listOrganizationId }
         : platformAdmin
           ? { allOrganizations: true as const }
           : {},
-    [workspaceOrganizationId, platformAdmin],
+    [listOrganizationId, platformAdmin],
   )
   const suspendAllTitleId = useId()
   const offeringVisibilityTitleId = useId()
@@ -662,17 +666,21 @@ function ContactsPage({
   }, [rows, dbCatalogListNames])
 
   /**
-   * All Contacts follows the selected organization. A row filed on another
-   * company stays off this list. Legacy rows with no company id are kept.
+   * Company users see contacts filed on the selected organization.
+   * A platform admin on All Contacts sees every company. Customers → one
+   * company still keeps that company's rows.
    */
   const directoryRows = useMemo(() => {
-    const want = workspaceOrganizationId.trim().toLowerCase()
+    if (platformAdmin && !scopedOrganizationId) return rows
+    const want = (scopedOrganizationId || workspaceOrganizationId)
+      .trim()
+      .toLowerCase()
     if (!want) return rows
     return rows.filter((row) => {
       const org = String(row.organizationId ?? "").trim().toLowerCase()
       return !org || org === want
     })
-  }, [rows, workspaceOrganizationId])
+  }, [rows, platformAdmin, scopedOrganizationId, workspaceOrganizationId])
   const companyOutlet = useOutletContext<{
     reportContactDirectoryCount?: (count: number) => void
   } | null>()
@@ -710,8 +718,7 @@ function ContactsPage({
     [directoryRows],
   )
 
-  const platformAdminCompanyFilter =
-    platformAdmin && !workspaceOrganizationId
+  const platformAdminCompanyFilter = platformAdmin && !scopedOrganizationId
 
   const rowsBeforeOwnerFilter = useMemo(
     () =>
@@ -1037,13 +1044,13 @@ function ContactsPage({
   const loadContacts = useCallback(async () => {
     if (rowsRef.current.length === 0) setLoading(true)
     try {
-      const orgOptions = workspaceOrganizationId
-        ? { organizationId: workspaceOrganizationId }
+      const orgOptions = listOrganizationId
+        ? { organizationId: listOrganizationId }
         : undefined
       const [listResult, dbTags, dbLists] = await Promise.all([
         fetchContactsResult(
-          workspaceOrganizationId
-            ? { lean: true, organizationId: workspaceOrganizationId }
+          listOrganizationId
+            ? { lean: true, organizationId: listOrganizationId }
             : { lean: true, allOrganizations: platformAdmin },
         ),
         fetchOrganizationContactTags(orgOptions),
@@ -1061,7 +1068,7 @@ function ContactsPage({
     } finally {
       setLoading(false)
     }
-  }, [orgScopeKey, platformAdmin, scopedOrganizationId, workspaceOrganizationId])
+  }, [orgScopeKey, platformAdmin, scopedOrganizationId, listOrganizationId])
 
   const loadPlatformContacts = useCallback(async () => {
     if (platformRowsRef.current.length === 0) setPlatformLoading(true)

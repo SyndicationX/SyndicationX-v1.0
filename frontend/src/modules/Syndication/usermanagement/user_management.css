@@ -1164,6 +1164,12 @@ select option {
   color: var(--portal-table-body-text, var(--portal-text));
 }
 
+.um_table td.data_table_members_loading_cell {
+  text-align: center;
+  vertical-align: middle;
+  padding: 3.25rem 1.25rem;
+}
+
 .um_table th {
   font-weight: 600;
   color: var(--portal-table-header-text, #475569);

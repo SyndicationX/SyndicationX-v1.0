@@ -1,8 +1,11 @@
 import jwt, { type SignOptions } from "jsonwebtoken";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { getJwtSecret } from "../../config/auth.js";
 import { db } from "../../database/db.js";
-import { companies } from "../../schema/schema.js";
+import { companies, contact, users } from "../../schema/schema.js";
+import { dealMember } from "../../schema/deal.schema/deal-member.schema.js";
+import { dealInvestment } from "../../schema/deal.schema/deal-investment.schema.js";
+import { dealLpInvestor } from "../../schema/deal.schema/deal-lp-investor.schema.js";
 import { getAddDealFormById } from "./dealForm.service.js";
 
 const INVITE_EXPIRES = (process.env.JWT_INVITE_EXPIRES_IN?.trim() ??
@@ -79,6 +82,121 @@ export async function buildDealMemberInviteLandingUrl(
     companyName: ctx.companyName,
   });
   return `${origin}/deal-invite?token=${encodeURIComponent(token)}`;
+}
+
+function normalizeDealRole(raw: string | null | undefined): string {
+  return String(raw ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ");
+}
+
+/** Admin sponsor and co-sponsor must enter their own company at signup. */
+function isCompanyRequiredSponsorRole(raw: string | null | undefined): boolean {
+  const role = normalizeDealRole(raw);
+  return role === "admin sponsor" || role === "co sponsor";
+}
+
+export type DealInviteSignupCompany = {
+  /** Admin or co-sponsor: company name is required. Contact and investor: optional. */
+  companyRequired: boolean;
+};
+
+/**
+ * Deal-invite signup never uses the inviting company's name.
+ * Admin and co-sponsor must type their own company. A contact or an investor may leave it blank.
+ */
+export async function resolveDealInviteSignupCompany(
+  dealId: string,
+  email: string,
+): Promise<DealInviteSignupCompany> {
+  const did = dealId.trim();
+  const em = email.trim().toLowerCase();
+  if (!did || !em.includes("@")) return { companyRequired: false };
+
+  const memberByUser = await db
+    .select({ role: dealMember.dealMemberRole })
+    .from(dealMember)
+    .innerJoin(
+      users,
+      sql`lower(${users.id}::text) = lower(trim(${dealMember.contactMemberId}))`,
+    )
+    .where(
+      and(
+        eq(dealMember.dealId, did),
+        eq(dealMember.isDraft, false),
+        sql`lower(trim(${users.email})) = ${em}`,
+      ),
+    );
+
+  const memberByContact = await db
+    .select({ role: dealMember.dealMemberRole })
+    .from(dealMember)
+    .innerJoin(
+      contact,
+      sql`lower(${contact.id}::text) = lower(trim(${dealMember.contactMemberId}))`,
+    )
+    .where(
+      and(
+        eq(dealMember.dealId, did),
+        eq(dealMember.isDraft, false),
+        sql`lower(trim(${contact.email})) = ${em}`,
+      ),
+    );
+
+  const investmentByUser = await db
+    .select({ role: dealInvestment.investor_role })
+    .from(dealInvestment)
+    .innerJoin(
+      users,
+      sql`lower(${users.id}::text) = lower(trim(${dealInvestment.contactId}))`,
+    )
+    .where(
+      and(
+        eq(dealInvestment.dealId, did),
+        eq(dealInvestment.isDraft, false),
+        isNull(dealInvestment.removedAt),
+        sql`lower(trim(${users.email})) = ${em}`,
+      ),
+    );
+
+  const investmentByContact = await db
+    .select({ role: dealInvestment.investor_role })
+    .from(dealInvestment)
+    .innerJoin(
+      contact,
+      sql`lower(${contact.id}::text) = lower(trim(${dealInvestment.contactId}))`,
+    )
+    .where(
+      and(
+        eq(dealInvestment.dealId, did),
+        eq(dealInvestment.isDraft, false),
+        isNull(dealInvestment.removedAt),
+        sql`lower(trim(${contact.email})) = ${em}`,
+      ),
+    );
+
+  const lpByEmail = await db
+    .select({ role: dealLpInvestor.role })
+    .from(dealLpInvestor)
+    .where(
+      and(
+        eq(dealLpInvestor.dealId, did),
+        eq(dealLpInvestor.isDraft, false),
+        sql`lower(trim(${dealLpInvestor.email})) = ${em}`,
+      ),
+    );
+
+  const companyRequired = [
+    ...memberByUser,
+    ...memberByContact,
+    ...investmentByUser,
+    ...investmentByContact,
+    ...lpByEmail,
+  ].some((row) => isCompanyRequiredSponsorRole(row.role));
+
+  return { companyRequired };
 }
 
 export function verifyDealMemberInviteToken(

@@ -2090,8 +2090,14 @@ html.deal_offer_pf_sticky_scroll body {
 
 .deal_offer_pf_page_hero .sponsor_dash_hero_eyebrow {
   font-size: 0.625rem;
+  font-weight: 600;
   letter-spacing: 0.12em;
   padding: 0.3rem 0.75rem;
+  color: color-mix(in srgb, var(--portal-gold-accent, #d4af37) 48%, #2a1c04);
+}
+
+:root[data-theme="dark"] .deal_offer_pf_page_hero .sponsor_dash_hero_eyebrow {
+  color: color-mix(in srgb, var(--portal-gold-accent, #d4af37) 72%, #fff8e7);
 }
 
 .deal_offer_pf_page_hero .sponsor_dash_hero_title {

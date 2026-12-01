@@ -21,6 +21,8 @@ import {
 } from "../../api/dealsApi"
 import { OpenInvestmentDraftStageInfoModal } from "../../components/OpenInvestmentDraftStageInfoModal"
 import { OpenInvestmentEsignRequiredModal } from "../../components/OpenInvestmentEsignRequiredModal"
+import { DealSaasPaywallModal } from "../../components/DealSaasPaywallModal"
+import type { DealSaasPaywallDeal } from "../../utils/dealSaasAccess"
 import {
   computeDealAssetRowsFromClientStorage,
   DEAL_ASSETS_STORAGE_CHANGED_EVENT,
@@ -300,6 +302,8 @@ export function OfferingOverviewSection({
   >(null)
   const [esignRequiredModalOpen, setEsignRequiredModalOpen] = useState(false)
   const [draftStageInfoModalOpen, setDraftStageInfoModalOpen] = useState(false)
+  const [saasPaywallDeal, setSaasPaywallDeal] =
+    useState<DealSaasPaywallDeal | null>(null)
   const [pendingOpenInvestmentStatus, setPendingOpenInvestmentStatus] =
     useState<string | null>(null)
   const [assetsSyncTick, setAssetsSyncTick] = useState(0)
@@ -377,7 +381,7 @@ export function OfferingOverviewSection({
         next !== draft.offeringStatus &&
         offeringStatusRequiresInvestorClass(next)
       ) {
-        toast.error("Create a class to change the deal status")
+        toast.error("Create a class to change the capital raising status")
         return false
       }
       let configured = esignTemplatesConfigured
@@ -641,7 +645,7 @@ export function OfferingOverviewSection({
             classes.length === 0 &&
             offeringStatusRequiresInvestorClass(draft.offeringStatus)
           ) {
-            toast.error("Create a class to change the deal status")
+            toast.error("Create a class to change the capital raising status")
             return
           }
           const statusCheck = validateOfferingStatusChange({
@@ -686,6 +690,10 @@ export function OfferingOverviewSection({
             : {}),
         })
         if (!res.ok) {
+          if (res.paymentRequired) {
+            setSaasPaywallDeal(res.paymentRequired)
+            return
+          }
           const nameErr = res.fieldErrors?.deal_name
           const statusErr = res.fieldErrors?.offering_status
           if (nameErr) setDealNameError(nameErr)
@@ -916,7 +924,7 @@ export function OfferingOverviewSection({
             >
               <div className="deal_kh_td" role="cell">
                 <span className="deal_kh_metric_label deal_offering_ov_label_line">
-                  Deal Status
+                  Capital Raising Status
                   <span className="deal_offering_ov_req" aria-hidden>
                     *
                   </span>
@@ -1591,6 +1599,10 @@ export function OfferingOverviewSection({
         open={draftStageInfoModalOpen}
         onConfirm={confirmDraftStageOpenInvestment}
         onCancel={cancelDraftStageOpenInvestment}
+      />
+      <DealSaasPaywallModal
+        deal={saasPaywallDeal}
+        onClose={() => setSaasPaywallDeal(null)}
       />
     </div>
   )

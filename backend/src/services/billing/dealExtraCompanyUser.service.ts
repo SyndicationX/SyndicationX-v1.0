@@ -4,6 +4,7 @@ import { db } from "../../database/db.js";
 import { addDealForm, companyBillingInvoices, contact, dealInvestorClass, dealInvestment, dealLpInvestor, dealMember, users } from "../../schema/schema.js";
 import {
   EXTRA_COMPANY_USER_FEE_CENTS,
+  CO_SPONSOR_SEAT_UPGRADE_REQUIRED,
   CONTACT_SALES_REQUIRED,
   EXTRA_COMPANY_USER_PAYMENT_REQUIRED,
   includedCompanyUsersForPlan,
@@ -23,6 +24,8 @@ import {
 } from "../deal/dealInvestment.service.js";
 const STARTER_MAX_CENTS = 3_000_000;
 const RUNNING_MAX_CENTS = 5_000_000;
+const GROWTH_MAX_CENTS = 10_000_000;
+const SCALE_MAX_CENTS = 25_000_000;
 const DEAL_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,6 +40,8 @@ function parseMoneyAmount(raw: string | null | undefined): number {
 }
 
 function planIdForDealRaiseAmount(raiseAmount: number): StripeBillingPlanId {
+  if (raiseAmount > SCALE_MAX_CENTS) return "enterprise";
+  if (raiseAmount > GROWTH_MAX_CENTS) return "scale";
   if (raiseAmount > RUNNING_MAX_CENTS) return "growth";
   if (raiseAmount > STARTER_MAX_CENTS) return "running";
   return "starter";
@@ -47,17 +52,34 @@ const CATALOG_MONTHLY: Record<StripeBillingPlanId, readonly number[]> = {
   starter: [149, 149, 149, 149, 149, 159, 169, 169, 169, 169, 179, 189],
   running: [199, 199, 199, 199, 199, 209, 219, 229, 229, 229, 239, 249],
   growth: [249, 249, 249, 249, 249, 259, 269, 269, 269, 269, 279, 289],
+  scale: [399, 399, 399, 399, 399, 419, 419, 419, 419, 419, 439, 439],
+  enterprise: [599, 599, 599, 599, 599, 619, 619, 619, 619, 619, 639, 639],
 };
 const CATALOG_ANNUAL: Record<StripeBillingPlanId, readonly number[]> = {
   starter: [1490, 1490, 1490, 1490, 1490, 1590, 1690, 1690, 1690, 1690, 1790, 1890],
   running: [1990, 1990, 1990, 1990, 1990, 2090, 2190, 2190, 2190, 2190, 2390, 2490],
   growth: [2490, 2490, 2490, 2490, 2490, 2590, 2690, 2690, 2690, 2690, 2790, 2890],
+  scale: [3990, 3990, 3990, 3990, 3990, 4190, 4190, 4190, 4190, 4190, 4390, 4390],
+  enterprise: [5990, 5990, 5990, 5990, 5990, 6190, 6190, 6190, 6190, 6190, 6390, 6390],
+};
+/** 25+ co-sponsor package. Yearly is ten times monthly (two months free). */
+const CATALOG_25: Record<
+  StripeBillingPlanId,
+  { monthly: number; annual: number }
+> = {
+  starter: { monthly: 259, annual: 2590 },
+  running: { monthly: 309, annual: 3090 },
+  growth: { monthly: 359, annual: 3590 },
+  scale: { monthly: 509, annual: 5090 },
+  enterprise: { monthly: 709, annual: 7090 },
 };
 
 /** 10+ package prices in cents. A payment of one of these includes every co-sponsor. */
 const TEN_PLUS_PACKAGE_CENTS = new Set(
   [CATALOG_MONTHLY, CATALOG_ANNUAL].flatMap((table) =>
-    (["starter", "running", "growth"] as const).map((plan) => table[plan][11] * 100),
+    (["starter", "running", "growth", "scale", "enterprise"] as const).map(
+      (plan) => table[plan][11] * 100,
+    ),
   ),
 );
 
@@ -77,10 +99,12 @@ export function catalogPackagePriceCents(
   const plan = normalizeBillingPlanId(planId);
   const seat = normalizeBillingSeatBand(seatBand);
   if (!plan || !seat) return null;
-  // 25+ is priced only by the Stripe Price in the env file.
-  if (seat === "25") return null;
   const annual =
     cycle === "annual" || cycle === "annually";
+  if (seat === "25") {
+    const row = CATALOG_25[plan];
+    return (annual ? row.annual : row.monthly) * 100;
+  }
   const table = annual ? CATALOG_ANNUAL : CATALOG_MONTHLY;
   const index = seat === "10plus" ? 11 : seat === "10" ? 9 : 4;
   return table[plan][index] * 100;
@@ -368,12 +392,13 @@ export function suggestedSeatBandForCoGpCount(
   coGpCount: number,
 ): StripeBillingSeatBand {
   const count = Math.max(0, Math.floor(Number(coGpCount) || 0));
+  if (count >= 25) return "25";
   if (count > 10) return "10plus";
   if (count > 5) return "10";
   return "5";
 }
 
-/** 1–5 co-sponsors use 5, 6–10 use 10, and more than 10 use 10+. */
+/** 1–5 use 5, 6–10 use 10, 11–24 use 10+, and 25+ use the 25 package. */
 export function suggestedSeatBandForDeal(
   _planId: string | null | undefined,
   coGpCount: number,
@@ -581,12 +606,15 @@ export type DealCompanyUserSnapshot = {
   extraUserFeeCents: number;
   extraUserComment: string;
   saasBillingStartsAt: Date | null;
+  /** Active subscription is on the 25+ co-sponsor package. */
+  twentyFivePackageActive: boolean;
 };
 
 export type ExtraCompanyUserPaymentRequiredPayload = {
   code:
     | typeof EXTRA_COMPANY_USER_PAYMENT_REQUIRED
-    | typeof CONTACT_SALES_REQUIRED;
+    | typeof CONTACT_SALES_REQUIRED
+    | typeof CO_SPONSOR_SEAT_UPGRADE_REQUIRED;
   message: string;
   dealId: string;
   dealName: string;
@@ -864,6 +892,8 @@ export async function getDealCompanyUserSnapshot(
   const subscribedSeat =
     normalizeBillingSeatBand(deal.stripeSeatBand) ??
     planAndCycleFromPriceId(deal.stripePriceId).seatBand;
+  const twentyFivePackageActive =
+    paidPlanStillApplies && subscribedSeat === "25";
   const paidPackageCents = await maxPaidInvoiceCents(
     deal.stripeSubscriptionId,
   );
@@ -895,13 +925,18 @@ export async function getDealCompanyUserSnapshot(
     includedCompanyUsers: included,
     currentCompanyUsers: billing.currentCompanyUsers,
     coGpCount: billing.coGpCount,
-    seatBand: paidCoversAllCoSponsors ? "10plus" : subscribedSeat,
+    seatBand: twentyFivePackageActive
+      ? "25"
+      : paidCoversAllCoSponsors
+        ? "10plus"
+        : subscribedSeat,
     includedCoGps,
     extraCompanyUsersPaid: paid,
     extraCompanyUsersDue: billing.coGpsToCharge.length,
     extraUserFeeCents: EXTRA_COMPANY_USER_FEE_CENTS,
     extraUserComment: billing.comment,
     saasBillingStartsAt: deal.saasBillingStartsAt ?? null,
+    twentyFivePackageActive,
   };
 }
 
@@ -925,12 +960,12 @@ export function extraCompanyUsersToCharge(
   return Math.max(0, Math.floor(snapshot.extraCompanyUsersDue));
 }
 
-function contactSalesPayload(
+function seatUpgradePayload(
   snapshot: DealCompanyUserSnapshot,
 ): ExtraCompanyUserPaymentRequiredPayload {
   return {
-    code: CONTACT_SALES_REQUIRED,
-    message: "Contact sales",
+    code: CO_SPONSOR_SEAT_UPGRADE_REQUIRED,
+    message: "Update the co-sponsor plan",
     dealId: snapshot.dealId,
     dealName: snapshot.dealName,
     planId: snapshot.planId,
@@ -980,7 +1015,10 @@ export async function assertExtraCompanyUserAllowedForAdd(params: {
     ) {
       return { ok: true };
     }
-    if (await contactIsDealCompanyUser(params.dealId, contactId)) {
+    if (
+      !addingCoSponsor &&
+      (await contactIsDealCompanyUser(params.dealId, contactId))
+    ) {
       return { ok: true };
     }
   } else if (!addingCoSponsor) {
@@ -990,13 +1028,26 @@ export async function assertExtraCompanyUserAllowedForAdd(params: {
   const snapshot = await getDealCompanyUserSnapshot(params.dealId);
   if (!snapshot) return { ok: true };
 
-  // Lead, admin, and co-sponsors share the 24 company-user cap.
-  const nextCount = snapshot.currentCompanyUsers + 1;
-  if (nextCount > MAX_SELF_SERVE_COMPANY_USERS) {
+  // Each co-sponsor package stops at its included count. The next co-sponsor
+  // is not added until the plan is updated: 5 → 10, 10 → 10+, 24 → 25+.
+  if (!addingCoSponsor) return { ok: true };
+  const nextCount = snapshot.coGpCount + 1;
+  const packageSeat = snapshot.twentyFivePackageActive
+    ? "25"
+    : normalizeBillingSeatBand(snapshot.seatBand) ?? "5";
+  const packageLimit =
+    packageSeat === "25"
+      ? null
+      : packageSeat === "10plus"
+        ? MAX_SELF_SERVE_COMPANY_USERS
+        : packageSeat === "10"
+          ? 10
+          : 5;
+  if (packageLimit != null && nextCount > packageLimit) {
     return {
       ok: false,
       status: 400,
-      payload: contactSalesPayload(snapshot),
+      payload: seatUpgradePayload(snapshot),
     };
   }
 

@@ -1,4 +1,14 @@
-import { and, asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNotNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "../../database/db.js";
 import {
   companies,
@@ -477,18 +487,49 @@ async function appendUnregisteredContactEmailRows(
   return merged;
 }
 
-/** Platform Users & Roles: every account, not one company and not staff roles only. */
-async function listAllUsersForPlatformAdmin(
+/**
+ * Platform admin Org Members: every user who belongs to a company.
+ * A `user_company_membership` row counts. A primary `organization_id` counts
+ * only for company or platform staff. Deal participants and investors often
+ * keep the inviting contact's company on the account; that is not a membership.
+ */
+async function listUsersWithCompanyMembership(
   sort: UserListSort,
 ): Promise<Record<string, unknown>[]> {
-  const rows = await db
-    .select({
-      user: users,
-      orgName: companies.name,
-    })
-    .from(users)
-    .leftJoin(companies, eq(users.organizationId, companies.id))
-    .orderBy(...userListOrderBy(sort));
+  const membershipExists = sql`exists (
+    select 1 from ${userCompanyMembership}
+    where ${userCompanyMembership.userId} = ${users.id}
+  )`;
+  const staffWithPrimaryCompany = and(
+    isNotNull(users.organizationId),
+    inArray(users.role, [...ORG_DIRECTORY_MEMBER_ROLES]),
+  );
+  const belongsToCompany = or(membershipExists, staffWithPrimaryCompany);
+
+  let rows: { user: UserRow; orgName: string | null }[];
+  try {
+    rows = await db
+      .select({
+        user: users,
+        orgName: companies.name,
+      })
+      .from(users)
+      .leftJoin(companies, eq(users.organizationId, companies.id))
+      .where(belongsToCompany)
+      .orderBy(...userListOrderBy(sort));
+  } catch (err) {
+    if (!isMissingMembershipTableError(err)) throw err;
+    rows = await db
+      .select({
+        user: users,
+        orgName: companies.name,
+      })
+      .from(users)
+      .leftJoin(companies, eq(users.organizationId, companies.id))
+      .where(staffWithPrimaryCompany)
+      .orderBy(...userListOrderBy(sort));
+  }
+
   const mapped = rows.map(({ user, orgName }) =>
     serializeUserForClient(user, String(orgName ?? "").trim() || null),
   );
@@ -512,10 +553,7 @@ export async function listUsersForAdmin(
       filterOrg.length > 0 && ORG_UUID_RE.test(filterOrg);
     if (!applyOrgFilter) {
       return attachMemberInvitationDetails(
-        await appendUnregisteredContactEmailRows(
-          await listAllUsersForPlatformAdmin(sort),
-          null,
-        ),
+        await listUsersWithCompanyMembership(sort),
       );
     }
     let rows = await appendUnregisteredContactEmailRows(

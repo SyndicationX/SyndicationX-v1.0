@@ -31,7 +31,10 @@ import {
   listAddDealFormsForViewer,
   type DealViewerScope,
 } from "./dealForm.service.js";
-import { isAddDealFormIncomplete } from "./dealFormCompleteness.service.js";
+import {
+  isAbandonedDealAutosave,
+  isAddDealFormIncomplete,
+} from "./dealFormCompleteness.service.js";
 import {
   isPortalUserOnDealMemberRoster,
   listDealIdsFromDealMemberRosterForUser,
@@ -334,7 +337,10 @@ async function investorParticipantMayReadDeal(
   deal: AddDealFormRow,
   scope: DealViewerScope,
 ): Promise<boolean> {
-  if (!isAddDealFormIncomplete(deal) || isDealStageDraft(deal.dealStage)) {
+  if (isDealStageDraft(deal.dealStage)) {
+    return true;
+  }
+  if (!isAddDealFormIncomplete(deal)) {
     return true;
   }
   const emailNorm = await viewerEmailNormForScope(scope);
@@ -344,15 +350,18 @@ async function investorParticipantMayReadDeal(
   return viewerHasSyndicationDealWorkspaceAccess(deal, scope);
 }
 
-/** Investing lists: hide unfinished autosave deals. Draft deals stay visible to contacts. */
+/** Investing lists: hide unfinished wizard autosaves. Draft deals stay for Opportunities. */
 export async function filterDealsVisibleToInvestorParticipants(
   rows: AddDealFormRow[],
   scope: DealViewerScope,
 ): Promise<AddDealFormRow[]> {
-  const visible = await mapWithConcurrency(rows, 8, (row) =>
+  const eligible = rows.filter(
+    (row) => !isDealStageDraft(row.dealStage) || !isAbandonedDealAutosave(row),
+  );
+  const visible = await mapWithConcurrency(eligible, 8, (row) =>
     investorParticipantMayReadDeal(row, scope),
   );
-  return rows.filter((_, i) => visible[i] === true);
+  return eligible.filter((_, i) => visible[i] === true);
 }
 
 export async function dealAccessibleToViewerScope(

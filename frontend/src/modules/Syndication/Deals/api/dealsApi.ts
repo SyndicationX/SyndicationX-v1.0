@@ -61,9 +61,11 @@ import {
 import {
   DealSaasPaymentRequiredError,
   parseDealSaasPaymentRequiredBody,
+  type DealSaasPaywallDeal,
 } from "../utils/dealSaasAccess"
 import {
   contactSalesMessageFromBody,
+  seatUpgradeMessageFromBody,
   parseExtraCompanyUserPaymentBody,
   type ExtraCompanyUserPaymentRequired,
 } from "../utils/extraCompanyUserBilling"
@@ -524,8 +526,8 @@ export async function fetchDealsList(options?: {
   /** Syndication org deals plus deals where the user is on the roster (`assigning_deal_user`). */
   includeParticipantDeals?: boolean
   /**
-   * Scope the syndicating list to one company. Defaults to the selected workspace
-   * organization, including for platform admins.
+   * Scope the syndicating list to one company. Platform admins see every deal
+   * unless a company id is passed explicitly.
    */
   organizationId?: string
   force?: boolean
@@ -534,16 +536,19 @@ export async function fetchDealsList(options?: {
   if (!base) return []
   const includeParticipantDeals = options?.includeParticipantDeals === true
   const params = new URLSearchParams()
+  const explicitOrg = options?.organizationId?.trim() || ""
   if (includeParticipantDeals) {
     params.set("includeParticipantDeals", "1")
-  } else {
-    const explicitOrg = options?.organizationId?.trim() || ""
+  } else if (explicitOrg && (isPlatformAdmin() || isAccessibleCompanyId(explicitOrg))) {
+    params.set("organizationId", explicitOrg)
+  } else if (!isPlatformAdmin()) {
     const activeOrg = organizationIdQueryParam() || ""
-    const org = explicitOrg || activeOrg
-    if (org && (isPlatformAdmin() || isAccessibleCompanyId(org))) {
-      params.set("organizationId", org)
+    if (activeOrg && isAccessibleCompanyId(activeOrg)) {
+      params.set("organizationId", activeOrg)
     }
   }
+  const omitActiveOrganization =
+    includeParticipantDeals || (isPlatformAdmin() && !params.has("organizationId"))
   const cacheKey = `${includeParticipantDeals ? "1" : "0"}|${params.toString()}`
   const cached = dealsListCache.get(cacheKey)
   if (
@@ -558,7 +563,7 @@ export async function fetchDealsList(options?: {
     const res = await fetch(`${base}/deals${q}`, {
       headers: {
         ...authHeaders(
-          includeParticipantDeals ? { omitActiveOrganization: true } : undefined,
+          omitActiveOrganization ? { omitActiveOrganization: true } : undefined,
         ),
       },
       credentials: "include",
@@ -1646,7 +1651,12 @@ export async function patchDealOfferingOverview(
   payload: OfferingOverviewPayload,
 ): Promise<
   | { ok: true; deal: DealDetailApi }
-  | { ok: false; message: string; fieldErrors?: Record<string, string> }
+  | {
+      ok: false
+      message: string
+      fieldErrors?: Record<string, string>
+      paymentRequired?: DealSaasPaywallDeal
+    }
 > {
   const base = getApiV1Base()
   if (!base)
@@ -1688,6 +1698,19 @@ export async function patchDealOfferingOverview(
     }
     if (res.status === 200 && data.deal) {
       return { ok: true, deal: normalizeDealDetailApi(data.deal) }
+    }
+    if (res.status === 402) {
+      return {
+        ok: false,
+        message:
+          data.message ||
+          "The lead sponsor pays when capital raising status moves to Open to Soft Commitment.",
+        paymentRequired:
+          parseDealSaasPaymentRequiredBody(data, dealId) ?? {
+            id: dealId,
+            dealName: "",
+          },
+      }
     }
     if (res.status === 400 && data.errors) {
       return {
@@ -5781,6 +5804,7 @@ export type PostDealInvestmentResult =
       message: string
       extraCompanyUserPayment?: ExtraCompanyUserPaymentRequired
       contactSales?: boolean
+      seatUpgrade?: boolean
     }
 
 function investmentSaveFailure(
@@ -5788,6 +5812,10 @@ function investmentSaveFailure(
   dealId: string,
   fallback: string,
 ): PostDealInvestmentResult {
+  const seatUpgrade = seatUpgradeMessageFromBody(data)
+  if (seatUpgrade) {
+    return { ok: false, message: seatUpgrade, seatUpgrade: true }
+  }
   const contactSales = contactSalesMessageFromBody(data)
   if (contactSales) {
     return { ok: false, message: contactSales, contactSales: true }

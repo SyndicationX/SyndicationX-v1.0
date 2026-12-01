@@ -1,6 +1,6 @@
 import type { DealStage } from "./deal-stage.js";
 import { normalizeDealStageCanonical } from "./deal-stage.js";
-import type { DealStatus } from "./deal-status.js";
+import { normalizeDealStatus, type DealStatus } from "./deal-status.js";
 
 /** Fundraising statuses while `dealStage` is capital_raising (progression order). */
 export const CAPITAL_RAISING_FUNDRAISING_STATUSES: readonly DealStatus[] = [
@@ -63,4 +63,17 @@ export function canEditFundraisingStatus(
 ): boolean {
   const stage = normalizeDealStageCanonical(rawStage);
   return stage === "capital_raising" || stage === "draft";
+}
+
+/** Lead-sponsor SaaS is due once capital raising leaves Coming Soon. */
+export function capitalRaisingStatusRequiresSaasPayment(
+  raw: string | null | undefined,
+): boolean {
+  const status = normalizeDealStatus(raw);
+  if (!status) return false;
+  const softAt = CAPITAL_RAISING_FUNDRAISING_STATUSES.indexOf(
+    "open_soft_commitment",
+  );
+  const at = CAPITAL_RAISING_FUNDRAISING_STATUSES.indexOf(status);
+  return softAt >= 0 && at >= softAt;
 }

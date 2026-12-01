@@ -18,12 +18,30 @@ export function isDealStageLiquidated(raw: string | null | undefined): boolean {
   return normalizeDealStageCanonical(raw) === "liquidated"
 }
 
-/** Capital Raising and Asset Managing are billed monthly (MRR). */
+/** Asset Managing is billed when that stage is selected. Capital Raising stays free until Open to Soft Commitment. */
 export function isDealStageSaasBillable(
   raw: string | null | undefined,
 ): boolean {
-  const stage = normalizeDealStageCanonical(raw)
-  return stage === "capital_raising" || stage === "asset_managing"
+  return normalizeDealStageCanonical(raw) === "asset_managing"
+}
+
+export const DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE =
+  "Contact a platform admin. Only a platform admin can change the deal stage back to Draft or Capital Raising from Asset Managing or Liquidated."
+
+/**
+ * Moving from Asset Managing or Liquidated back to Draft or Capital Raising
+ * is limited to platform admins.
+ */
+export function dealStageRevertRequiresPlatformAdmin(
+  currentStage: string | null | undefined,
+  nextStage: string | null | undefined,
+): boolean {
+  const from = normalizeDealStageCanonical(currentStage)
+  const to = normalizeDealStageCanonical(nextStage)
+  if (!from || !to || from === to) return false
+  const locked = from === "asset_managing" || from === "liquidated"
+  const early = to === "draft" || to === "capital_raising"
+  return locked && early
 }
 
 /** Draft and liquidated deals cannot copy or share offering preview links. */

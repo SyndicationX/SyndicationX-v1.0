@@ -741,7 +741,7 @@ export function DealsListPage({
       header: (
         <DealTableColumnHeader
           label="Next billing"
-          hint="Until the platform billing start date the deal stays fully accessible. After you pay, this is the next Stripe renewal. Draft, archived, and liquidated deals are not billed."
+          hint="Until the platform billing start date the deal stays fully accessible. After you pay, this is the next Stripe renewal. Draft, archived, and liquidated deals are not charged, and a billing date already given stays on the deal."
           headerAlign="center"
         />
       ),

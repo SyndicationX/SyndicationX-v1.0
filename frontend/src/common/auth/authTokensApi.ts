@@ -5,10 +5,7 @@ import {
 import { decodeJwtPayload } from "../../modules/auth/utils/decode-jwt-payload"
 import { getApiV1Base } from "../utils/apiBaseUrl"
 import { markAccessUpdatedSignOutNotice } from "./idleSession"
-import {
-  adoptNewerPortalSessionMirror,
-  syncPortalSessionMirror,
-} from "./sessionTabHandoff"
+import { notePortalLogin } from "./portalLogoutBroadcast"
 
 export function getStoredAccessToken(): string | null {
   if (typeof sessionStorage === "undefined") return null
@@ -31,13 +28,13 @@ export function storeAuthTokens(
   accessToken: string,
   refreshToken?: string | null,
 ): void {
+  if (!notePortalLogin(accessToken)) return;
   sessionStorage.setItem(SESSION_BEARER_KEY, accessToken)
   if (typeof refreshToken === "string" && refreshToken.trim()) {
     sessionStorage.setItem(SESSION_REFRESH_KEY, refreshToken.trim())
   } else {
     sessionStorage.removeItem(SESSION_REFRESH_KEY)
   }
-  syncPortalSessionMirror()
 }
 
 function accessTokenIsFresh(access: string | null): boolean {
@@ -48,11 +45,7 @@ function accessTokenIsFresh(access: string | null): boolean {
 }
 
 async function refreshAuthTokensUnlocked(): Promise<boolean> {
-  adoptNewerPortalSessionMirror()
-  if (accessTokenIsFresh(getStoredAccessToken())) {
-    syncPortalSessionMirror()
-    return true
-  }
+  if (accessTokenIsFresh(getStoredAccessToken())) return true
 
   const base = getApiV1Base()
   const refreshToken = getStoredRefreshToken()

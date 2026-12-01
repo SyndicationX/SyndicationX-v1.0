@@ -11,6 +11,7 @@ import {
 } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { FormHeadingWithInfo } from "../../../../common/components/form-heading/FormHeadingWithInfo"
+import { isPlatformAdmin } from "../../../../common/auth/roleUtils"
 import { toast } from "../../../../common/components/Toast"
 import { focusFirstFormErrorAfterUpdate, scrollMultiStepFormToTopAfterUpdate } from "../../../../common/utils/scrollToFirstFormError"
 import {
@@ -58,6 +59,8 @@ import {
 import { dedupeStoredImagePathSegments } from "../utils/offeringGalleryUrls"
 import { dealImageFileKey } from "../../../../common/utils/materializeImageFileForUpload"
 import {
+  DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE,
+  dealStageRevertRequiresPlatformAdmin,
   isDealStageSaasBillable,
   type DealStage,
 } from "../constants/deal-lifecycle/deal-stage"
@@ -768,6 +771,27 @@ export function CreateDealPage() {
     setBillableStageNoticeOpen(true)
   }
 
+  function notifyStageRevertBlocked() {
+    setDealErrors((e) => ({
+      ...e,
+      dealStage: DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE,
+    }))
+    setStep(0)
+    toast.error(
+      "Contact a platform admin",
+      "Only a platform admin can change the deal stage back to Draft or Capital Raising from Asset Managing or Liquidated.",
+    )
+  }
+
+  function stageRevertBlocked(next: string | null | undefined): boolean {
+    if (isPlatformAdmin()) return false
+    if (!dealStageRevertRequiresPlatformAdmin(initialDealStageCanonical, next)) {
+      return false
+    }
+    notifyStageRevertBlocked()
+    return true
+  }
+
   function handleDealStageSelect(next: DealStageOption | "") {
     if (!editDealId || !initialDealStageCanonical) {
       patchDeal({ dealStage: next })
@@ -775,6 +799,7 @@ export function CreateDealPage() {
       return
     }
     const nextCanon = formDealStageToCanonical(next)
+    if (stageRevertBlocked(nextCanon ?? next)) return
     if (!nextCanon) {
       patchDeal({ dealStage: next })
       return
@@ -806,6 +831,14 @@ export function CreateDealPage() {
   }
 
   function confirmStageChangeModal() {
+    const pendingCanon = formDealStageToCanonical(
+      pendingStageFormValue || dealDraft.dealStage,
+    )
+    if (stageRevertBlocked(pendingCanon)) {
+      setStageChangeModalOpen(false)
+      setPendingStageFormValue("")
+      return
+    }
     if (stageModalMode === "save") {
       void performSaveDeal()
       return
@@ -1114,6 +1147,7 @@ export function CreateDealPage() {
     }
 
     const nextStageCanon = formDealStageToCanonical(dealDraft.dealStage)
+    if (editDealId && stageRevertBlocked(nextStageCanon)) return
     if (
       editDealId &&
       initialDealStageCanonical &&

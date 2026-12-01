@@ -31,6 +31,7 @@ import {
   SESSION_PORTAL_MODE_KEY,
   SESSION_USER_DETAILS_KEY,
 } from "../../../common/auth/sessionKeys";
+import { notePortalLogin } from "../../../common/auth/portalLogoutBroadcast";
 import { publishActiveBrowserUserFromSession } from "../../../common/auth/exclusiveBrowserSession";
 import { isPlatformAdmin } from "../../../common/auth/roleUtils";
 import { parseSafeNextPath } from "../../../common/auth/parseSafeNextPath";
@@ -137,10 +138,17 @@ export default function SignupForm() {
     : null;
   const decodeEmail = decode?.email ?? "";
   const decodeCompanyName = (decode?.companyName ?? "").trim();
+  const isDealMemberInvite = decode?.typ === "deal_member_invite";
   const dealInviteDealId = decode?.dealId?.trim() ?? "";
   const [resolvedInviteEmail, setResolvedInviteEmail] = useState(decodeEmail);
   const [resolvedInviteCompanyName, setResolvedInviteCompanyName] =
-    useState(decodeCompanyName);
+    useState(isDealMemberInvite ? "" : decodeCompanyName);
+  /** Deal invite: company is theirs. Admin and co-sponsor must fill it in. */
+  const [dealInviteCompanyRequired, setDealInviteCompanyRequired] =
+    useState(false);
+  const [dealInviteCompanyReady, setDealInviteCompanyReady] = useState(
+    !isDealMemberInvite,
+  );
   const [resolvedInviteDealId, setResolvedInviteDealId] = useState(
     dealInviteDealId,
   );
@@ -153,14 +161,16 @@ export default function SignupForm() {
 
   useEffect(() => {
     if (decodeEmail.trim()) setResolvedInviteEmail(decodeEmail.trim());
-    if (decodeCompanyName.trim()) {
+    if (decodeCompanyName.trim() && !isDealMemberInvite) {
       setResolvedInviteCompanyName(decodeCompanyName.trim());
     }
     if (dealInviteDealId.trim()) setResolvedInviteDealId(dealInviteDealId.trim());
-  }, [decodeEmail, decodeCompanyName, dealInviteDealId]);
+  }, [decodeEmail, decodeCompanyName, dealInviteDealId, isDealMemberInvite]);
 
   useEffect(() => {
-    if (!apiV1 || !token || resolvedInviteEmail.trim()) return;
+    if (!apiV1 || !token) return;
+    if (!isDealMemberInvite && resolvedInviteEmail.trim()) return;
+    if (isDealMemberInvite && dealInviteCompanyReady) return;
     const ac = new AbortController();
     void (async () => {
       try {
@@ -172,21 +182,36 @@ export default function SignupForm() {
           valid?: boolean;
           email?: string;
           companyName?: string;
+          hideCompanyName?: boolean;
+          companyRequired?: boolean;
           dealId?: string;
         };
         if (!res.ok || !data.valid) return;
         const em = String(data.email ?? "").trim().toLowerCase();
-        const cn = String(data.companyName ?? "").trim();
         const did = String(data.dealId ?? "").trim();
         if (em) setResolvedInviteEmail(em);
-        if (cn) setResolvedInviteCompanyName(cn);
+        if (isDealMemberInvite) {
+          setDealInviteCompanyRequired(Boolean(data.companyRequired));
+          setResolvedInviteCompanyName("");
+        } else {
+          const cn = String(data.companyName ?? "").trim();
+          if (cn) setResolvedInviteCompanyName(cn);
+        }
         if (did) setResolvedInviteDealId(did);
+        if (isDealMemberInvite) setDealInviteCompanyReady(true);
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") return;
+        if (isDealMemberInvite) setDealInviteCompanyReady(true);
       }
     })();
     return () => ac.abort();
-  }, [apiV1, token, resolvedInviteEmail]);
+  }, [
+    apiV1,
+    token,
+    resolvedInviteEmail,
+    isDealMemberInvite,
+    dealInviteCompanyReady,
+  ]);
 
   useEffect(() => {
     if (resolvedInviteEmail) {
@@ -195,13 +220,14 @@ export default function SignupForm() {
   }, [resolvedInviteEmail]);
 
   useEffect(() => {
+    if (isDealMemberInvite) return;
     if (resolvedInviteCompanyName) {
       setSignUpFormData((prev) => ({
         ...prev,
         companyName: resolvedInviteCompanyName,
       }));
     }
-  }, [resolvedInviteCompanyName]);
+  }, [resolvedInviteCompanyName, isDealMemberInvite]);
 
   useEffect(() => {
     if (!token) {
@@ -364,9 +390,10 @@ export default function SignupForm() {
 
   const isSelfServeSignup = !token;
   const companyRequiredForRole =
-    isSelfServeSignup &&
-    (signUpFormData.signupAs === "syndicator" ||
-      signUpFormData.signupAs === "both");
+    (isSelfServeSignup &&
+      (signUpFormData.signupAs === "syndicator" ||
+        signUpFormData.signupAs === "both")) ||
+    (isDealMemberInvite && dealInviteCompanyRequired);
   const companyFieldEnabled =
     !isSelfServeSignup ||
     (Boolean(signUpFormData.signupAs) &&
@@ -392,6 +419,7 @@ export default function SignupForm() {
   function persistSigninSession(data: SigninResponse) {
     const accessToken = data.token?.trim() || data.accessToken?.trim()
     if (accessToken) {
+      if (!notePortalLogin(accessToken)) return;
       sessionStorage.setItem(SESSION_BEARER_KEY, accessToken);
     }
     if (data.userDetails != null) {
@@ -527,7 +555,11 @@ export default function SignupForm() {
       return;
     }
     if (companyRequiredForRole && !signUpFormData.companyName.trim()) {
-      setIsError("Company name is required for syndicator accounts.");
+      setIsError(
+        isDealMemberInvite
+          ? "Company name is required."
+          : "Company name is required for syndicator accounts.",
+      );
       return;
     }
     const phoneE164 = national10ToE164(signUpFormData.phone);
@@ -712,7 +744,7 @@ export default function SignupForm() {
                   </select>
                 </div>
               </div>
-            ) : (
+            ) : isDealMemberInvite && !dealInviteCompanyReady ? null : (
               <div className="emailData">
                 <Input
                   labelName="Company"
@@ -720,13 +752,24 @@ export default function SignupForm() {
                   icon={<Building2 width={20} strokeWidth={1.5} aria-hidden />}
                   type="text"
                   name="companyName"
-                  placeholder="Company name"
+                  placeholder={
+                    isDealMemberInvite ? "Your company name" : "Company name"
+                  }
                   value={signUpFormData.companyName}
                   onChange={handleChange}
-                  readOnly={Boolean(token && resolvedInviteCompanyName)}
+                  readOnly={
+                    !isDealMemberInvite &&
+                    Boolean(token && resolvedInviteCompanyName)
+                  }
                   disabled={isLoading}
                   aria-invalid={!!isError}
-                  requiredIndicator={false}
+                  required={isDealMemberInvite && dealInviteCompanyRequired}
+                  requiredIndicator={
+                    isDealMemberInvite && dealInviteCompanyRequired
+                  }
+                  optionalIndicator={
+                    isDealMemberInvite && !dealInviteCompanyRequired
+                  }
                 />
               </div>
             )}

@@ -1235,9 +1235,9 @@ export async function createCompanyCheckoutSession(params: {
   const selection = resolveBillingSelection(params);
   if (!selection.ok) return selection;
   const resolvedPlan = selection.planId;
-  const resolvedSeat = selection.seatBand;
+  let resolvedSeat = selection.seatBand;
   const cycle = selection.cycle;
-  const priceId = selection.priceId;
+  let priceId = selection.priceId;
 
   let cid = normalizeCompanyId(params.companyId);
   if (!cid) {
@@ -1291,6 +1291,30 @@ export async function createCompanyCheckoutSession(params: {
       };
     }
     const deal = payable.deal;
+    if (dealSaasBillingHasStarted(deal)) {
+      const coveredSeat = await seatCoveringDealCoSponsors(
+        String(deal.id),
+        resolvedPlan,
+        resolvedSeat,
+      );
+      if (coveredSeat !== resolvedSeat) {
+        const bumpedPrice = resolveStripePriceId(
+          resolvedPlan,
+          cycle,
+          coveredSeat,
+        );
+        if (!bumpedPrice) {
+          return {
+            ok: false,
+            status: 400,
+            message:
+              "The co-sponsor package for this deal is not available for checkout yet.",
+          };
+        }
+        resolvedSeat = coveredSeat;
+        priceId = bumpedPrice;
+      }
+    }
     const dealCompanyId = normalizeCompanyId(String(deal.organizationId ?? ""));
     if (dealCompanyId) cid = dealCompanyId;
     const {
@@ -1693,6 +1717,25 @@ export async function createCompanyCheckoutSession(params: {
   }
 }
 
+/** Paid deals cannot check out below the co-sponsor package the roster needs. */
+async function seatCoveringDealCoSponsors(
+  dealId: string,
+  planId: string,
+  requested: StripeBillingSeatBand,
+): Promise<StripeBillingSeatBand> {
+  const required = suggestedSeatBandForDeal(
+    planId,
+    await countDealCoGps(dealId),
+  );
+  const rank: Record<StripeBillingSeatBand, number> = {
+    "5": 1,
+    "10": 2,
+    "10plus": 3,
+    "25": 4,
+  };
+  return rank[required] > rank[requested] ? required : requested;
+}
+
 /** Unit amount on the env Price. Used when a package has no catalog dollar amount. */
 async function configuredStripePriceAmount(
   stripe: Stripe,
@@ -1754,7 +1797,7 @@ function resolveBillingSelection(params: {
       ok: false,
       status: 400,
       message:
-        'planId must be "starter", "running", "growth", "custom_starter", "custom_running", or "custom_growth".',
+        'planId must be "starter", "running", "growth", "scale", "enterprise", "custom_starter", "custom_running", or "custom_growth".',
     };
   }
 

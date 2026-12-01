@@ -17,7 +17,6 @@ import {
 } from "./idleSession"
 import { portalAuthHeaders, ACTIVE_ORGANIZATION_HEADER, PORTAL_OMIT_ACTIVE_ORG_HEADER } from "./portalAuthHeaders"
 import { clearPortalSessionStorage } from "./sessionKeys"
-import { adoptNewerPortalSessionMirror } from "./sessionTabHandoff"
 
 /** Client-only: a session check must not count as user activity. */
 export const PORTAL_SKIP_ACTIVITY_HEADER = "x-portal-skip-activity"
@@ -82,7 +81,6 @@ async function responseBodySaysAccessUpdated(response: Response): Promise<boolea
 
 export function handleAuthSessionExpired(reason?: "access_updated"): void {
   if (typeof window === "undefined") return
-  if (reason !== "access_updated" && adoptNewerPortalSessionMirror()) return
   const path = window.location.pathname
   if (path.includes("/signin") || path.includes("/signup")) return
 

@@ -1,3 +1,4 @@
+import { isPlatformAdmin } from "@/common/auth/roleUtils"
 import {
   portalAuthHeaders,
   organizationIdQueryParam,
@@ -330,7 +331,15 @@ export async function fetchContactsResult(options?: {
 }): Promise<ContactsFetchResult> {
   const base = getApiV1Base()
   if (!base) return { ok: false, error: "API base URL is not configured." }
-  const cacheKey = contactsListCacheKey(options)
+  const explicitOrg = options?.organizationId?.trim() || ""
+  const allOrganizations =
+    options?.allOrganizations === true ||
+    (isPlatformAdmin() && !explicitOrg)
+  const cacheKey = contactsListCacheKey({
+    ...options,
+    organizationId: allOrganizations ? undefined : explicitOrg,
+    allOrganizations,
+  })
   const cached = contactsListCache.get(cacheKey)
   if (
     !options?.force &&
@@ -341,8 +350,6 @@ export async function fetchContactsResult(options?: {
   }
   try {
     const params = new URLSearchParams()
-    const allOrganizations = options?.allOrganizations === true
-    const explicitOrg = options?.organizationId?.trim() || ""
     const oid = allOrganizations
       ? ""
       : explicitOrg || organizationIdQueryParam() || ""

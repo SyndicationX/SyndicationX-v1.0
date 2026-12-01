@@ -2,7 +2,7 @@
  * LP investing-mode nav, session flags, and deal allowlists from:
  * - `deal_lp_investor` only (contact email and/or denormalized `deal_lp_investor.email`).
  */
-import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   isInvestorDashboardOpportunityOffering,
 } from "../../constants/deal-lifecycle/deal-status-rules.js";
@@ -30,7 +30,9 @@ import {
 } from "../deal/dealMemberScope.service.js";
 import {
   filterDealIdsVisibleToInvestors,
+  isAbandonedDealAutosave,
   isAddDealFormIncomplete,
+  omitDraftStageDealIds,
 } from "../deal/dealFormCompleteness.service.js";
 import {
   filterDealIdsByContactOfferingVisibility,
@@ -409,7 +411,9 @@ export async function listInvestorSponsorScopedDealIdsForUser(
       : await listDealIdsWhereSponsorUsersOnRoster(sponsorUserIds);
   const visibleCatalog = await filterDealIdsVisibleToInvestors(raw);
   const rosterDeals = await listDealIdsFromLpInvestorTableForEmail(e);
-  const visible = [...new Set([...visibleCatalog, ...rosterDeals])];
+  const visible = await omitDraftStageDealIds([
+    ...new Set([...visibleCatalog, ...rosterDeals]),
+  ]);
   if (opts?.applyContactOfferingVisibility === false) return visible;
   if (sponsorUserIds.length === 0) {
     return filterDealIdsByContactOfferingVisibility(e, visible);
@@ -459,7 +463,7 @@ export async function listInvestorVisibleComingSoonDealIdsForUser(
 }
 
 /**
- * All investor-dashboard opportunity offerings (not draft / closed / past).
+ * Opportunity offerings, including Draft-stage deals, excluding closed / past.
  * Prefer {@link listInvestorVisibleComingSoonDealIdsForUser} for LP viewers.
  */
 export async function listInvestorVisibleComingSoonDealIds(): Promise<string[]> {
@@ -473,12 +477,17 @@ export async function listInvestorVisibleComingSoonDealIds(): Promise<string[]> 
       propertyName: addDealForm.propertyName,
       city: addDealForm.city,
     })
-    .from(addDealForm)
-    .where(ne(addDealForm.dealStage, "draft"));
+    .from(addDealForm);
 
   const out: string[] = [];
   for (const row of rows) {
-    if (isAddDealFormIncomplete(row)) continue;
+    if (isAbandonedDealAutosave(row)) continue;
+    if (
+      String(row.dealStage ?? "").trim().toLowerCase() !== "draft" &&
+      isAddDealFormIncomplete(row)
+    ) {
+      continue;
+    }
     if (
       !isInvestorDashboardOpportunityOffering(
         row.dealStage,
@@ -540,9 +549,9 @@ export async function listDirectInvestingParticipantDealIdsForUser(params: {
    * the offering still has a placeholder property name. Company and fund deals
    * often never fill that field.
    */
-  const visible = [
+  const visible = await omitDraftStageDealIds([
     ...new Set([...visibleCatalog, ...lp, ...investment]),
-  ];
+  ]);
   if (!emailNorm.includes("@")) return visible;
   if (params.applyContactOfferingVisibility === false) return visible;
   return filterDealIdsByContactOfferingVisibility(emailNorm, visible);
@@ -734,7 +743,9 @@ export async function isDealInDirectInvestingParticipationForUser(
     isSponsorInvitedMemberEmailOnDeal(emailNorm, id),
     isUserAssignedToDeal(userId, id),
   ]);
-  if (lpIds.length > 0 || investment) return true;
+  if (lpIds.length > 0 || investment) {
+    return (await omitDraftStageDealIds([id])).length > 0;
+  }
   if (!sponsor && !invited && !assigned) return false;
   return (await filterDealIdsVisibleToInvestors([id])).length > 0;
 }
@@ -835,7 +846,7 @@ export async function listInvestingParticipantDealIdsForUser(params: {
     }),
   ]);
 
-  return [
+  return omitDraftStageDealIds([
     ...new Set([
       ...(organizationDeals ?? []),
       ...direct,
@@ -843,7 +854,7 @@ export async function listInvestingParticipantDealIdsForUser(params: {
       ...companyColleague,
       ...crossOrgColleague,
     ]),
-  ];
+  ]);
 }
 
 /**

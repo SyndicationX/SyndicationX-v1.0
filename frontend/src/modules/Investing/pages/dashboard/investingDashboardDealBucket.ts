@@ -167,6 +167,9 @@ export function classifyInvestingDashboardDealBucket(
   viewerEmailNorm: string,
 ): InvestingDashboardClassifiedDealBucket | null {
   if (!viewerEmailNorm) return null
+  if (String(row.dealStage ?? "").trim().toLowerCase() === "draft") {
+    return "coming_soon"
+  }
 
   const isOpportunity = isInvestingDashboardOpportunityDeal(row)
   const hasActivity = viewerHasInvestmentActivityOnDeal(payload, viewerEmailNorm)
@@ -208,6 +211,9 @@ export function classifyInvestingDashboardDealBucket(
 export function classifyInvestingDashboardDealBucketForPlatformAdmin(
   row: Pick<DealListRow, "offeringStatus" | "dealStage">,
 ): InvestingDashboardClassifiedDealBucket {
+  if (String(row.dealStage ?? "").trim().toLowerCase() === "draft") {
+    return "coming_soon"
+  }
   if (isInvestingDashboardOpportunityDeal(row)) return "coming_soon"
   return "active"
 }

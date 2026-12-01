@@ -11,8 +11,13 @@ import {
 import { useEffect, useId, useState } from "react"
 import { createPortal } from "react-dom"
 import { RadioPillGroup } from "../../../../common/components/radio-pill-group/RadioPillGroup"
+import { isPlatformAdmin } from "../../../../common/auth/roleUtils"
 import { patchDealStage, type DealDetailApi } from "../api/dealsApi"
-import type { DealStage } from "../constants/deal-lifecycle/deal-stage"
+import {
+  DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE,
+  dealStageRevertRequiresPlatformAdmin,
+  type DealStage,
+} from "../constants/deal-lifecycle/deal-stage"
 import {
   canonicalDealStageToFormValue,
   dealStagesAreDifferent,
@@ -94,6 +99,10 @@ export function DealManageStageModal({
   const content = targetCanon ? getDealStageModalContent(targetCanon) : null
   const StageIcon = STAGE_ICONS[targetCanon ?? "draft"]
   const stageChanged = dealStagesAreDifferent(currentStage, selected)
+  const revertBlocked =
+    stageChanged &&
+    !isPlatformAdmin() &&
+    dealStageRevertRequiresPlatformAdmin(currentStage, selected)
   const currentCanon = formDealStageToCanonical(currentStage)
   const currentStageLabel = currentCanon
     ? getDealStageModalContent(currentCanon).stageLabel
@@ -101,6 +110,13 @@ export function DealManageStageModal({
 
   async function handleSave() {
     if (!selected || !stageChanged || saving) return
+    if (
+      !isPlatformAdmin() &&
+      dealStageRevertRequiresPlatformAdmin(currentStage, selected)
+    ) {
+      setError(DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE)
+      return
+    }
     setSaving(true)
     setError("")
     const result = await patchDealStage(dealId, selected)
@@ -169,6 +185,13 @@ export function DealManageStageModal({
               ariaLabelledBy={stageHeadingId}
               onChange={(value) => {
                 setSelected(value)
+                if (
+                  !isPlatformAdmin() &&
+                  dealStageRevertRequiresPlatformAdmin(currentStage, value)
+                ) {
+                  setError(DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE)
+                  return
+                }
                 if (error) setError("")
               }}
             />
@@ -206,7 +229,7 @@ export function DealManageStageModal({
           <button
             type="button"
             className="deal_stage_modal_btn deal_stage_modal_btn--confirm"
-            disabled={saving || !stageChanged}
+            disabled={saving || !stageChanged || revertBlocked}
             title={stageChanged ? undefined : "Pick a different stage to save"}
             onClick={() => void handleSave()}
           >

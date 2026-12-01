@@ -5,6 +5,14 @@ export const CONTACT_SALES_REQUIRED = "CONTACT_SALES_REQUIRED"
 
 export const CONTACT_SALES_LABEL = "Contact sales"
 
+export const CO_SPONSOR_SEAT_UPGRADE_REQUIRED =
+  "CO_SPONSOR_SEAT_UPGRADE_REQUIRED"
+
+export const CO_SPONSOR_SEAT_UPGRADE_LABEL = "Update the co-sponsor plan"
+
+/** Included co-sponsors on the 5 package. The next one needs a plan update. */
+export const CO_SPONSOR_FIVE_SEAT_MAX = 5
+
 /** Self-serve stops at 24 company users. The 25th is custom pricing. */
 export const CO_SPONSOR_SELF_SERVE_MAX = 24
 
@@ -40,6 +48,13 @@ export function contactSalesMessageFromBody(data: unknown): string | null {
   const code = String((data as Record<string, unknown>).code ?? "").trim()
   if (code !== CONTACT_SALES_REQUIRED) return null
   return CONTACT_SALES_LABEL
+}
+
+export function seatUpgradeMessageFromBody(data: unknown): string | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null
+  const code = String((data as Record<string, unknown>).code ?? "").trim()
+  if (code !== CO_SPONSOR_SEAT_UPGRADE_REQUIRED) return null
+  return CO_SPONSOR_SEAT_UPGRADE_LABEL
 }
 
 export type ExtraCompanyUserPaymentRequired = {

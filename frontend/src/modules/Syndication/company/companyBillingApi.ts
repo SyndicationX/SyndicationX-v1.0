@@ -1,8 +1,13 @@
 import { portalAuthHeaders } from "../../../common/auth/portalAuthHeaders"
 import { getApiV1Base } from "../../../common/utils/apiBaseUrl"
 
-export type StripeBillingPlanId = "starter" | "running" | "growth"
-export type StripeBillingSeatBand = "5" | "10" | "10plus"
+export type StripeBillingPlanId =
+  | "starter"
+  | "running"
+  | "growth"
+  | "scale"
+  | "enterprise"
+export type StripeBillingSeatBand = "5" | "10" | "10plus" | "25"
 
 export type CompanyBillingStatus = {
   configured: boolean

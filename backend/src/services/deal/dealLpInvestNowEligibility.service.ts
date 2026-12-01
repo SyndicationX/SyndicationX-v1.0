@@ -3,6 +3,7 @@ import { isCapitalRaisingDealStage } from "../../constants/deal-lifecycle/deal-s
 import {
   canInvestorInvest,
   effectiveOfferingStatusForAccess,
+  getDealStatusRules,
 } from "../../constants/deal-lifecycle/deal-status-rules.js";
 
 export type LpInvestNowEligibilityResult =
@@ -41,4 +42,16 @@ export function evaluateLpInvestNowEligibility(
   }
 
   return { ok: true };
+}
+
+/** Open to Soft Commitment records interest only. Signing waits for Open to Investment. */
+export function offeringAllowsFullInvestment(
+  deal: AddDealFormRow | null | undefined,
+): boolean {
+  if (!deal) return false;
+  const effective = effectiveOfferingStatusForAccess(
+    deal.dealStage,
+    deal.offeringStatus,
+  );
+  return getDealStatusRules(effective).investmentMode === "full_investment";
 }

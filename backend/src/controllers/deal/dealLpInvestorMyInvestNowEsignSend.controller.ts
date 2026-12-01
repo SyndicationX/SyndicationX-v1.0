@@ -7,7 +7,7 @@ import {
 import { requestedOrganizationIdFromRequest } from "../../services/org/orgResolution.service.js";
 import { getAddDealFormById } from "../../services/deal/dealForm.service.js";
 import { sendMyInvestNowEsignIfNeeded } from "../../services/deal/dealLpInvestNowMyEsignSend.service.js";
-import { evaluateLpInvestNowEligibility } from "../../services/deal/dealLpInvestNowEligibility.service.js";
+import { evaluateLpInvestNowEligibility, offeringAllowsFullInvestment } from "../../services/deal/dealLpInvestNowEligibility.service.js";
 import { dealSaasLockHttpPayload } from "../../services/billing/dealBilling.service.js";
 import { resolveLpViewerEmailNorm } from "../../services/deal/dealLpViewerIdentity.service.js";
 
@@ -95,6 +95,13 @@ export async function postDealLpInvestorMyInvestNowEsignSend(
     const investEligibility = evaluateLpInvestNowEligibility(dealRow);
     if (!investEligibility.ok) {
       res.status(403).json({ message: investEligibility.message });
+      return;
+    }
+    if (!offeringAllowsFullInvestment(dealRow)) {
+      res.status(403).json({
+        message:
+          "This offering is open for soft commitment only. Signing is available when the status is Open to Investment.",
+      });
       return;
     }
 

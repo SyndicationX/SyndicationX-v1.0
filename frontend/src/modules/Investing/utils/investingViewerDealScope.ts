@@ -26,7 +26,7 @@ import {
 } from "@/modules/Syndication/Deals/utils/investorEsignStatus"
 import { investorRowCommittedAmountNumeric } from "@/modules/Syndication/Deals/utils/offeringMoneyFormat"
 
-/** Hide unfinished autosave rows from investors. A Draft deal stays visible. */
+/** Hide unfinished wizard autosaves from investors. A Draft deal stays visible in Opportunities. */
 export function filterDealListRowsVisibleToInvestors(
   rows: DealListRow[],
 ): DealListRow[] {

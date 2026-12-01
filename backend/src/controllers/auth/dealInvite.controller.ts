@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import { db } from "../../database/db.js";
 import { users } from "../../schema/schema.js";
 import {
+  resolveDealInviteSignupCompany,
   verifyDealMemberInviteToken,
   type DealMemberInviteJwtPayload,
 } from "../../services/deal/dealMemberInviteToken.service.js";
@@ -72,10 +73,14 @@ export async function getDealInviteVerify(
     .where(sql`lower(trim(${users.email})) = ${p.email}`)
     .limit(1);
 
+  const companyPolicy = await resolveDealInviteSignupCompany(p.dealId, p.email);
+
   res.status(200).json({
     valid: true,
     email: p.email,
-    companyName: p.companyName,
+    companyName: "",
+    hideCompanyName: true,
+    companyRequired: companyPolicy.companyRequired,
     dealId: p.dealId,
     companyId: p.companyId,
     accountExists: Boolean(existingUser),

@@ -7,7 +7,6 @@ import {
   touchSessionActivity,
 } from "./idleSession";
 import { performPortalLogout } from "./portalLogout";
-import { syncPortalSessionMirror } from "./sessionTabHandoff";
 
 const ACTIVITY_THROTTLE_MS = 1000;
 
@@ -55,7 +54,7 @@ export function useIdleLogout(): void {
       clearTimer();
       markIdleSessionTimeoutNotice();
       try {
-        await performPortalLogout();
+        await performPortalLogout({ notifyOtherTabs: true });
       } finally {
         navigate("/signin", { replace: true, state: { idleLogout: true } });
       }
@@ -95,9 +94,6 @@ export function useIdleLogout(): void {
       }
     }
 
-    // A duplicated tab can copy an older activity time before the shared copy
-    // arrives. Publish first so an active session is not signed out on load.
-    syncPortalSessionMirror();
     const scheduleAfterLoad = () => scheduleLogout();
     if (document.readyState === "complete") {
       scheduleLogout();

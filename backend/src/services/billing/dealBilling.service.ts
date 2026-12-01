@@ -13,6 +13,7 @@ import {
   listDealIdsWhereViewerIsLeadSponsor,
 } from "../deal/dealMemberScope.service.js";
 import { normalizeDealStageCanonical } from "../../constants/deal-lifecycle/deal-stage.js";
+import { capitalRaisingStatusRequiresSaasPayment } from "../../constants/deal-lifecycle/deal-stage-status-map.js";
 import { resolveOfferingStatusForStageChange } from "../../constants/deal-lifecycle/deal-status-rules.js";
 import {
   dealSaasPaymentIsComplete,
@@ -81,11 +82,15 @@ const DEAL_UUID_RE =
 
 const STARTER_MAX_CENTS = 3_000_000;
 const RUNNING_MAX_CENTS = 5_000_000;
+const GROWTH_MAX_CENTS = 10_000_000;
+const SCALE_MAX_CENTS = 25_000_000;
 
 const BILLING_PLAN_RANK: Record<StripeBillingPlanId, number> = {
   starter: 1,
   running: 2,
   growth: 3,
+  scale: 4,
+  enterprise: 5,
 };
 
 const ACTIVE_SUB_STATUSES = new Set(["active", "trialing", "past_due", "unpaid"]);
@@ -132,12 +137,19 @@ export function normalizeDealId(raw: string | null | undefined): string | null {
   return DEAL_UUID_RE.test(s) ? s : null;
 }
 
+/** Capital Raising and Asset Managing can carry a monthly SaaS subscription. */
 export function isDealSaasBillable(
-  row: Pick<AddDealFormRow, "archived" | "dealStage">,
+  row: Pick<AddDealFormRow, "archived" | "dealStage"> & {
+    offeringStatus?: string | null;
+  },
 ): boolean {
   if (row.archived) return false;
   const stage = normalizeDealStageCanonical(row.dealStage);
-  return stage === "capital_raising" || stage === "asset_managing";
+  if (stage === "asset_managing") return true;
+  if (stage === "capital_raising") {
+    return capitalRaisingStatusRequiresSaasPayment(row.offeringStatus);
+  }
+  return false;
 }
 
 /**
@@ -159,10 +171,12 @@ function parseMoneyAmount(raw: string | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** Starter ≤ $3M, Running ≤ $5M, Growth ≤ $10M — custom above $11M. */
+/** Starter ≤ $3M, Running ≤ $5M, Growth ≤ $10M, Scale ≤ $25M, Enterprise above that. */
 export function planIdForDealRaiseAmount(
   raiseAmount: number,
 ): StripeBillingPlanId {
+  if (raiseAmount > SCALE_MAX_CENTS) return "enterprise";
+  if (raiseAmount > GROWTH_MAX_CENTS) return "scale";
   if (raiseAmount > RUNNING_MAX_CENTS) return "growth";
   if (raiseAmount > STARTER_MAX_CENTS) return "running";
   return "starter";
@@ -815,6 +829,14 @@ export function dealSaasPaymentRequiredPayload(
   };
 }
 
+function storedComplimentaryBillingIso(
+  row: Pick<AddDealFormRow, "saasBillingStartsAt">,
+): string | null {
+  if (!row.saasBillingStartsAt) return null;
+  const start = billingStartsAtDate(row);
+  return Number.isFinite(start.getTime()) ? start.toISOString() : null;
+}
+
 function nextBillingDateForList(
   row: Pick<
     AddDealFormRow,
@@ -829,7 +851,19 @@ function nextBillingDateForList(
   >,
   firstPaidAt?: Date | null,
 ): string | null {
-  if (!dealShouldKeepStripeSaasSubscription(row)) return null;
+  const onBillableStage = dealShouldKeepStripeSaasSubscription(row);
+  // Draft, archived, and liquidated deals are not charged, but a date already
+  // given (monthly payment or complimentary window) stays on the deal.
+  if (!onBillableStage) {
+    const fromPayment = firstPaidAt
+      ? nextBillingDateFromPayment(firstPaidAt, row.stripeBillingCycle)
+      : null;
+    return (
+      fromPayment?.toISOString() ??
+      periodEndIso(row) ??
+      storedComplimentaryBillingIso(row)
+    );
+  }
   const status = String(row.stripeSubscriptionStatus ?? "none").toLowerCase();
   const activelyBilled =
     dealIsActivelyBilled(row) ||
@@ -1113,12 +1147,21 @@ export async function clearDealSaasSubscription(dealId: string): Promise<void> {
     .select({
       archived: addDealForm.archived,
       dealStage: addDealForm.dealStage,
+      stripeSubscriptionId: addDealForm.stripeSubscriptionId,
+      stripeBillingCycle: addDealForm.stripeBillingCycle,
       stripeCurrentPeriodEnd: addDealForm.stripeCurrentPeriodEnd,
     })
     .from(addDealForm)
     .where(eq(addDealForm.id, id))
     .limit(1);
   const stillBillable = deal ? isDealSaasBillable(deal) : false;
+  let periodEnd = deal?.stripeCurrentPeriodEnd ?? null;
+  if (!periodEnd && deal?.stripeSubscriptionId) {
+    const payment = await subscriptionPayment(deal.stripeSubscriptionId);
+    periodEnd = payment?.firstPaidAt
+      ? nextBillingDateFromPayment(payment.firstPaidAt, deal.stripeBillingCycle)
+      : null;
+  }
   await db
     .update(addDealForm)
     .set({
@@ -1127,10 +1170,7 @@ export async function clearDealSaasSubscription(dealId: string): Promise<void> {
       stripeBillingCycle: null,
       stripeSubscriptionStatus: stillBillable ? "none" : "canceled",
       stripePriceId: null,
-      stripeSeatBand: null,
-      stripeCurrentPeriodEnd: stillBillable
-        ? (deal?.stripeCurrentPeriodEnd ?? null)
-        : null,
+      stripeCurrentPeriodEnd: periodEnd,
     })
     .where(eq(addDealForm.id, id));
 }
@@ -2789,6 +2829,7 @@ type DealBillingQueryRow = Pick<
     | "organizationId"
     | "pendingDealStage"
     | "saasCouponCode"
+    | "offeringStatus"
   > & { companyName: string | null };
 
 const dealBillingSelect = {
@@ -2805,6 +2846,7 @@ const dealBillingSelect = {
   saasBillingStartsAt: addDealForm.saasBillingStartsAt,
   pendingDealStage: addDealForm.pendingDealStage,
   saasCouponCode: addDealForm.saasCouponCode,
+  offeringStatus: addDealForm.offeringStatus,
   organizationId: addDealForm.organizationId,
   companyName: companies.name,
 };
@@ -2927,11 +2969,17 @@ async function mapDealBillingQueryRows(
     const payable =
       billable ||
       (!dated.archived && isSaasBillableDealStage(row.pendingDealStage));
-    const raise = payable ? await raiseAmountForDeal(String(row.id)) : 0;
-    const companyUsers = payable
+    // Complimentary and paid deals keep their plan, cycle, and co-sponsor
+    // package on screen, including after the deal moves back to draft.
+    const showCatalog =
+      payable ||
+      (!dated.archived && isSaasBillableDealStage(dated.dealStage)) ||
+      Boolean(dated.saasBillingStartsAt || dated.stripeCurrentPeriodEnd);
+    const raise = showCatalog ? await raiseAmountForDeal(String(row.id)) : 0;
+    const companyUsers = showCatalog
       ? await getDealCompanyUserSnapshot(String(row.id))
       : null;
-    const suggestedPlanId = payable
+    const suggestedPlanId = showCatalog
       ? economicPlanIdForDeal(raise, companyUsers?.coGpCount ?? 0)
       : null;
     if (
@@ -2995,7 +3043,7 @@ async function mapDealBillingQueryRows(
       archived: Boolean(row.archived),
       planId: billed
         ? displayPlanIdForBilledDeal(row.stripePlanId, suggestedPlanId)
-        : payable
+        : showCatalog
           ? suggestedPlanId
           : null,
       suggestedPlanId,
@@ -3010,7 +3058,9 @@ async function mapDealBillingQueryRows(
           companyUsers?.coGpCount ?? 0,
           suggestedPlanId,
         ),
-      billingCycle: payable ? row.stripeBillingCycle ?? null : null,
+      billingCycle: showCatalog
+        ? normalizeDealBillingCycle(row.stripeBillingCycle) ?? "monthly"
+        : null,
       subscriptionStatus: payable
         ? row.stripeSubscriptionStatus || "none"
         : "canceled",
@@ -3026,7 +3076,7 @@ async function mapDealBillingQueryRows(
       payable,
       includedCompanyUsers: companyUsers?.includedCompanyUsers ?? 1,
       currentCompanyUsers: companyUsers?.currentCompanyUsers ?? 0,
-      extraCompanyUsersPaid: payable
+      extraCompanyUsersPaid: showCatalog
         ? companyUsers?.extraCompanyUsersPaid ?? 0
         : 0,
       extraCompanyUsersDue: companyUsers?.extraCompanyUsersDue ?? 0,
@@ -3547,6 +3597,13 @@ export async function loadPayableDeal(params: {
     return { ok: false, status: 404, message: "Deal not found." };
   }
   if (!dealSaasBillingHasStarted(deal)) {
+    const seat = normalizeBillingSeatBand(params.requestedSeatBand);
+    if (seat) {
+      await db
+        .update(addDealForm)
+        .set({ stripeSeatBand: seat })
+        .where(eq(addDealForm.id, deal.id));
+    }
     return {
       ok: false,
       status: 400,
@@ -3563,13 +3620,14 @@ export async function loadPayableDeal(params: {
   }
   if (
     !isDealSaasBillable(deal) &&
+    normalizeDealStageCanonical(deal.dealStage) !== "capital_raising" &&
     !isSaasBillableDealStage(deal.pendingDealStage)
   ) {
     return {
       ok: false,
       status: 400,
       message:
-        "Billing starts when the deal is raising capital or asset managing. Draft, archived, and liquidated deals are not billed.",
+        "The lead sponsor pays when capital raising status moves to Open to Soft Commitment, or when the deal moves to Asset Managing.",
     };
   }
   return { ok: true, deal };

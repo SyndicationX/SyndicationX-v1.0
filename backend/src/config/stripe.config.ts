@@ -22,7 +22,12 @@
  *   STRIPE_WEBHOOK_SECRET=whsec_...
  */
 
-export type StripeBillingPlanId = "starter" | "running" | "growth";
+export type StripeBillingPlanId =
+  | "starter"
+  | "running"
+  | "growth"
+  | "scale"
+  | "enterprise";
 export type StripeBillingCycle = "monthly" | "annual";
 export type StripeBillingSeatBand = "5" | "10" | "10plus" | "25";
 
@@ -34,6 +39,8 @@ export const INCLUDED_COMPANY_USERS_BY_PLAN: Record<
   starter: 1,
   running: 2,
   growth: 3,
+  scale: 4,
+  enterprise: 5,
 };
 
 /** One-time fee in cents for each company user beyond the plan included count. */
@@ -48,6 +55,10 @@ export const EXTRA_COMPANY_USER_PAYMENT_REQUIRED =
 /** 25+ co-sponsors are custom pricing. Not a $10 checkout. */
 export const CONTACT_SALES_REQUIRED = "CONTACT_SALES_REQUIRED";
 
+/** The 5 co-sponsor plan cannot take a 6th co-sponsor until the plan is updated. */
+export const CO_SPONSOR_SEAT_UPGRADE_REQUIRED =
+  "CO_SPONSOR_SEAT_UPGRADE_REQUIRED";
+
 export function includedCompanyUsersForPlan(
   planId: string | null | undefined,
 ): number {
@@ -60,6 +71,8 @@ export const STRIPE_BILLING_PLAN_IDS: readonly StripeBillingPlanId[] = [
   "starter",
   "running",
   "growth",
+  "scale",
+  "enterprise",
 ] as const;
 
 export const STRIPE_BILLING_SEAT_BANDS: readonly StripeBillingSeatBand[] = [
@@ -92,6 +105,14 @@ const CUSTOM_25_ENV: Record<
   growth: {
     monthly: "CUSTOM_GROWTH_STARTER_25_MONTH_PRICING",
     annual: "CUSTOM_GROWTH_STARTER_25_YEARLY_PRICING",
+  },
+  scale: {
+    monthly: "SCALE_25_MONTH_PRICING",
+    annual: "SCALE_25_YEARLY_PRICING",
+  },
+  enterprise: {
+    monthly: "ENTERPRISE_25_MONTH_PRICING",
+    annual: "ENTERPRISE_25_YEARLY_PRICING",
   },
 };
 
@@ -151,6 +172,8 @@ function buildPriceMap(): StripeConfig["prices"] {
     starter: emptySeatPriceMap(),
     running: emptySeatPriceMap(),
     growth: emptySeatPriceMap(),
+    scale: emptySeatPriceMap(),
+    enterprise: emptySeatPriceMap(),
   } as StripeConfig["prices"];
 
   for (const planId of STRIPE_BILLING_PLAN_IDS) {
@@ -196,6 +219,8 @@ export function normalizeBillingPlanId(
   if (s.startsWith("starter")) return "starter";
   if (s.startsWith("running")) return "running";
   if (s.startsWith("growth")) return "growth";
+  if (s.startsWith("scale")) return "scale";
+  if (s.startsWith("enterprise")) return "enterprise";
   return null;
 }
 

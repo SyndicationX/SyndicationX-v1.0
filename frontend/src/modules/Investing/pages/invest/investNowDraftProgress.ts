@@ -87,18 +87,24 @@ export function investNowDraftProgressFromInvestorRow(
     phaseId = "investment"
   }
 
-  if (investorRowCommittedNumeric(row) > 0) {
+  const softCommitted =
+    String(row.status ?? "").trim().toLowerCase() === "soft committed" ||
+    String(row.status ?? "").trim().toLowerCase() === "soft commitment"
+  if (investorRowCommittedNumeric(row) > 0 || softCommitted) {
     completedPhases = 2
     phaseId = "questionnaire"
   }
 
-  // Saved answers mean the questionnaire step is already done. A later W-9
-  // means Invest Now has moved on to signing.
+  // Saved answers mean the questionnaire step is already done.
+  // A soft commitment stores a profile-prefilled W-9. That is not a finished
+  // W-9, so Resume stays on the questionnaire or the W-9 until eSign is sent.
   if (row.investorQuestionnaireSaved) {
     completedPhases = 3
     phaseId = "w9"
   }
-  if (row.investorW9Saved) {
+  const readyToSign =
+    String(row.status ?? "").trim().toLowerCase() === "ready to sign"
+  if (readyToSign || (row.investorW9Saved && !softCommitted)) {
     completedPhases = 4
     phaseId = "esignatures"
   }

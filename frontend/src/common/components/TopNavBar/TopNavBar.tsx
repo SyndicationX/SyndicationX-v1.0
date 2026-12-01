@@ -227,7 +227,7 @@ export function TopNavBar({ userName: userNameProp }: TopNavBarProps) {
 
   async function handleLogout() {
     closeMenu()
-    await performPortalLogout()
+    await performPortalLogout({ notifyOtherTabs: true })
     navigate("/signin")
   }
 

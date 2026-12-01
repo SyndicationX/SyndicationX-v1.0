@@ -250,17 +250,21 @@ function memberSortValue(
 
 const USERS_ROLES_TABLE_ROLES = new Set(["company_admin", "company_user"])
 
-function memberRowsFromList(list: unknown[]): Record<string, unknown>[] {
+function memberRowsFromList(
+  list: unknown[],
+  includeAllRoles: boolean,
+): Record<string, unknown>[] {
   return list.filter(
     (x): x is Record<string, unknown> =>
       x !== null &&
       typeof x === "object" &&
       !Array.isArray(x) &&
-      USERS_ROLES_TABLE_ROLES.has(
-        String((x as Record<string, unknown>).role ?? "")
-          .trim()
-          .toLowerCase(),
-      ),
+      (includeAllRoles ||
+        USERS_ROLES_TABLE_ROLES.has(
+          String((x as Record<string, unknown>).role ?? "")
+            .trim()
+            .toLowerCase(),
+        )),
   )
 }
 
@@ -447,10 +451,9 @@ const SYNDICATION_X_INVITE_COMPANY_NAME = "SyndicationX";
 
 export type UserManagementPageProps = {
   /**
-   * **Settings → Members (embedded):** pass the platform admin’s target
-   * `organizationId` so the list is `GET /users?organizationId=…` for that org.
-   * Use `false` when they have no org. Omit on standalone `/members` to resolve
-   * the org from session/workspace (same as this page embedded in Company settings).
+   * **Settings → Org Members (embedded):** company id for a company admin’s list
+   * (`GET /users?organizationId=…`). Platform admins ignore this and load every
+   * user who has a company membership. Use `false` when there is no org (empty list).
    */
   membersOrganizationScope?: string | false;
   /** Display name for the workspace company (Settings → Org Members embed). */
@@ -490,11 +493,11 @@ export default function UserManagementPage({
   }, [token]);
 
   const membersListScope = useMemo((): string | false | undefined => {
+    // Platform admin Settings lists every user with a company membership.
+    if (isPlatformAdmin()) return undefined;
     if (membersOrganizationScope !== undefined) {
       return membersOrganizationScope;
     }
-    // Users & Roles for a platform admin is the whole directory, not one company.
-    if (isPlatformAdmin()) return undefined;
     const active = getSessionOrganizationCompanyId();
     if (active && ORG_UUID_RE.test(active)) return active;
     return undefined;
@@ -549,7 +552,7 @@ export default function UserManagementPage({
           return;
         }
         const list = Array.isArray(data.users) ? data.users : [];
-        setMemberRows(memberRowsFromList(list));
+        setMemberRows(memberRowsFromList(list, isPlatformAdmin()));
         setActionMenuRowId(null);
         setActionMenuRow(null);
         setMenuPos(null);
@@ -581,7 +584,7 @@ export default function UserManagementPage({
       };
       if (!res.ok) return;
       const list = Array.isArray(data.users) ? data.users : [];
-      setMemberRows(memberRowsFromList(list));
+      setMemberRows(memberRowsFromList(list, isPlatformAdmin()));
     } catch {
       /* ignore */
     }
@@ -1925,10 +1928,12 @@ export default function UserManagementPage({
                       role="status"
                       aria-label="Loading"
                     >
-                      <div
-                        className="data_table_loader_spinner"
-                        aria-hidden
-                      />
+                      <div className="data_table_members_loading_inner">
+                        <div
+                          className="data_table_loader_spinner"
+                          aria-hidden
+                        />
+                      </div>
                     </td>
                   </tr>
                 ) : membersPaginatedRows.length === 0 ? (

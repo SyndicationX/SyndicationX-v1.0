@@ -8,13 +8,15 @@ export interface InvestNowFlowStepperProps {
   activePhaseId: InvestNowStepperPhase["id"]
   /** When false, the Questionnaire step is omitted from the progress bar. */
   includeQuestionnaire?: boolean
+  softCommitOnly?: boolean
 }
 
 export function InvestNowFlowStepper({
   activePhaseId,
   includeQuestionnaire = true,
+  softCommitOnly = false,
 }: InvestNowFlowStepperProps) {
-  const phases = investNowStepperPhases({ includeQuestionnaire })
+  const phases = investNowStepperPhases({ includeQuestionnaire, softCommitOnly })
   const activeIndex = investNowStepperPhaseIndex(activePhaseId, phases)
 
   return (

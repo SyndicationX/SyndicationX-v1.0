@@ -10,14 +10,18 @@ export type InvestNowFlowStep =
 export function buildInvestNowFlowSteps({
   showQuestionnaire,
   visibleSections,
+  softCommitOnly = false,
 }: {
   showQuestionnaire: boolean
   visibleSections: VisibleQuestionnaireSection[]
+  /** Open to Soft Commitment: profile and amount only. */
+  softCommitOnly?: boolean
 }): InvestNowFlowStep[] {
   const steps: InvestNowFlowStep[] = [
     { kind: "investor" },
     { kind: "investment" },
   ]
+  if (softCommitOnly) return steps
 
   if (showQuestionnaire) {
     for (const section of visibleSections) {
@@ -77,7 +81,13 @@ export const INVEST_NOW_STEPPER_PHASES: InvestNowStepperPhase[] = [
 
 export function investNowStepperPhases(options?: {
   includeQuestionnaire?: boolean
+  softCommitOnly?: boolean
 }): InvestNowStepperPhase[] {
+  if (options?.softCommitOnly) {
+    return INVEST_NOW_STEPPER_PHASES.filter(
+      (phase) => phase.id === "investor" || phase.id === "investment",
+    )
+  }
   if (options?.includeQuestionnaire !== false) {
     return INVEST_NOW_STEPPER_PHASES
   }
@@ -110,15 +120,17 @@ export function investNowStepIndexForPhaseId(
     const idx = flowSteps.findIndex((s) => s.kind === "investment")
     return idx >= 0 ? idx : 0
   }
+  const investmentIdx = flowSteps.findIndex((s) => s.kind === "investment")
+  const fallback = investmentIdx >= 0 ? investmentIdx : 0
   if (phaseId === "questionnaire") {
     const idx = flowSteps.findIndex((s) => s.kind === "questionnaire")
     if (idx >= 0) return idx
     const w9 = flowSteps.findIndex((s) => s.kind === "w9")
-    return w9 >= 0 ? w9 : 0
+    return w9 >= 0 ? w9 : fallback
   }
   if (phaseId === "w9") {
     const idx = flowSteps.findIndex((s) => s.kind === "w9")
-    return idx >= 0 ? idx : 0
+    return idx >= 0 ? idx : fallback
   }
   const idx = flowSteps.findIndex((s) => s.kind === "esignatures")
   return idx >= 0 ? idx : flowSteps.length - 1

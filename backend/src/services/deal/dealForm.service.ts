@@ -50,7 +50,13 @@ import {
   scheduleDealSaasBillingSync,
   syncDealSaasBillingForDeal,
 } from "../billing/dealBilling.service.js";
-import { resolveDealStageForSaasPaymentHold } from "../billing/dealStageSaasPaymentHold.js";
+import { getStripeConfig } from "../../config/stripe.config.js";
+import { capitalRaisingStatusRequiresSaasPayment } from "../../constants/deal-lifecycle/deal-stage-status-map.js";
+import { dealSaasBillingHasStarted } from "../billing/saasBillingStartDate.js";
+import {
+  dealSaasPaymentIsComplete,
+  resolveDealStageForSaasPaymentHold,
+} from "../billing/dealStageSaasPaymentHold.js";
 
 const UPLOAD_SUBDIR = DEAL_ASSETS_UPLOAD_SUBDIR;
 
@@ -674,12 +680,14 @@ export async function updateDealStageById(
     nextStageCanon != null &&
     prevStageCanon !== nextStageCanon;
   const offeringStatusOnStageChange =
-    stageChanged && nextStageCanon != null
-      ? resolveOfferingStatusForStageChange({
-          nextStage: nextStageCanon,
-          currentStatus: existing.offeringStatus,
-        })
-      : undefined;
+    stageChanged && nextStageCanon === "capital_raising"
+      ? "coming_soon"
+      : stageChanged && nextStageCanon != null
+        ? resolveOfferingStatusForStageChange({
+            nextStage: nextStageCanon,
+            currentStatus: existing.offeringStatus,
+          })
+        : undefined;
 
   const baseSet = {
     ...(offeringStatusOnStageChange != null
@@ -753,6 +761,13 @@ export async function updateDealAnnouncementById(
 export type OfferingOverviewFieldErrors = Partial<
   Record<"offering_status", string>
 >;
+
+export class OfferingStatusPaymentRequiredError extends Error {
+  constructor() {
+    super("SAAS_PAYMENT_REQUIRED");
+    this.name = "OfferingStatusPaymentRequiredError";
+  }
+}
 
 function throwOfferingOverviewValidation(
   fieldErrors: OfferingOverviewFieldErrors,
@@ -1071,7 +1086,7 @@ export function sanitizeOfferingOverviewPatch(
         if (offeringStatusRequiresInvestorClass(out.offeringStatus)) {
           return {
             ok: false,
-            message: "Create a class to change the deal status",
+            message: "Create a class to change the capital raising status",
           };
         }
         return { ok: false, message: "Invalid offering overview class id." };
@@ -1115,7 +1130,7 @@ export async function updateDealOfferingOverviewById(
       const classes = await listInvestorClassesByDealId(id);
       if (classes.length === 0) {
         throwOfferingOverviewValidation({
-          offering_status: "Create a class to change the deal status",
+          offering_status: "Create a class to change the capital raising status",
         });
       }
     }
@@ -1125,6 +1140,18 @@ export async function updateDealOfferingOverviewById(
       previousOfferingStatus: existing.offeringStatus,
       nextOfferingStatus: patch.offeringStatus,
     });
+    const nextPaid = normalizeDealStatus(patch.offeringStatus);
+    const prevPaid = normalizeDealStatus(existing.offeringStatus);
+    if (
+      nextPaid &&
+      capitalRaisingStatusRequiresSaasPayment(nextPaid) &&
+      !capitalRaisingStatusRequiresSaasPayment(prevPaid) &&
+      getStripeConfig() &&
+      dealSaasBillingHasStarted(existing) &&
+      !dealSaasPaymentIsComplete(existing)
+    ) {
+      throw new OfferingStatusPaymentRequiredError();
+    }
   }
   if (patch.dealName !== undefined) {
     await assertDealNameUnique({
@@ -1405,12 +1432,14 @@ export async function updateAddDealFormById(
     nextStageCanon != null &&
     prevStageCanon !== nextStageCanon;
   const offeringStatusOnStageChange =
-    stageChanged && nextStageCanon != null
-      ? resolveOfferingStatusForStageChange({
-          nextStage: nextStageCanon,
-          currentStatus: existing.offeringStatus,
-        })
-      : undefined;
+    stageChanged && nextStageCanon === "capital_raising"
+      ? "coming_soon"
+      : stageChanged && nextStageCanon != null
+        ? resolveOfferingStatusForStageChange({
+            nextStage: nextStageCanon,
+            currentStatus: existing.offeringStatus,
+          })
+        : undefined;
 
   const baseSet = {
     ...backfillOrg,

@@ -25,6 +25,9 @@ export const SESSION_WORKSPACE_COMPANY_ID_KEY = "workspaceCompanyId";
 /** localStorage copy so a new tab can open signed in. Cleared on logout. */
 export const PORTAL_SESSION_MIRROR_KEY = "portalSessionMirror";
 
+/** localStorage signal so other tabs in this browser drop their sign-in immediately. */
+export const PORTAL_LOGOUT_SIGNAL_KEY = "portalLogoutSignal";
+
 /** Clears sign-in token and cached user details. Call from client-only code (e.g. logout). */
 export function clearPortalSessionStorage(): void {
   const mine = sessionStorage.getItem(SESSION_BEARER_KEY)

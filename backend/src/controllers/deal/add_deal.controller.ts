@@ -67,7 +67,11 @@ import {
 import { stripEsignDocumentsFromPublicOfferingPreview } from "../../services/deal/dealEsignDocumentsWorkspaceSync.service.js";
 import { resolveCrossOrgColleagueSponsorForDeal } from "../../services/deal/crossOrgColleagueDeal.service.js";
 import { canInvestorAccessPublicOffering } from "../../constants/deal-lifecycle/index.js";
-import { isDealStageDraft } from "../../constants/deal-lifecycle/deal-stage.js";
+import {
+  DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE,
+  dealStageRevertRequiresPlatformAdmin,
+  isDealStageDraft,
+} from "../../constants/deal-lifecycle/deal-stage.js";
 import {
   getAddDealFormById,
   insertAddDealForm,
@@ -86,6 +90,7 @@ import {
   updateDealFundingInstructionsById,
   updateDealOfferingInvestorPreviewById,
   updateDealOfferingOverviewById,
+  OfferingStatusPaymentRequiredError,
   type OfferingOverviewFieldErrors,
   updateDealOfferingGalleryPathsById,
   updateDealArchivedById,
@@ -466,15 +471,25 @@ export async function getDeals(req: Request, res: Response): Promise<void> {
           return;
         }
         /**
-         * Syndicating list follows the selected organization. Deals the viewer
-         * sponsors in another company stay off this list until that company
-         * is selected. Access is still the viewer-scoped set, not a full dump.
+         * Syndicating list follows the selected organization, and also keeps
+         * every deal this person sponsors. A sponsor who signs up with their
+         * own company must still see the deal they were added to.
          */
+        const sponsoredDealIds = new Set(
+          [
+            ...(await listDealIdsWhereViewerIsLeadOrAdminSponsor(user.id)),
+            ...(await listDealIdsWhereViewerIsCoSponsor(user.id)),
+          ].map((id) => String(id).trim().toLowerCase()),
+        );
         const scoped = await listDealsForViewer(scope);
         const inOrg = await Promise.all(
-          scoped.map(async (r) =>
-            (await isAddDealFormInOrganizationScope(r, orgParam)) ? r : null,
-          ),
+          scoped.map(async (r) => {
+            const key = String(r.id ?? "").trim().toLowerCase();
+            if (key && sponsoredDealIds.has(key)) return r;
+            return (await isAddDealFormInOrganizationScope(r, orgParam))
+              ? r
+              : null;
+          }),
         );
         rows = inOrg.filter((r): r is AddDealFormRow => r != null);
       } else {
@@ -1007,6 +1022,31 @@ export async function patchDealOfferingOverview(
       deal: await mapRowToJsonWithInvestmentCount(updated, scope),
     });
   } catch (err: unknown) {
+    if (err instanceof OfferingStatusPaymentRequiredError) {
+      const row = await getAddDealFormById(dealId);
+      if (!row) {
+        res.status(404).json({ message: "Deal not found" });
+        return;
+      }
+      let viewerIsLeadSponsor = false;
+      try {
+        viewerIsLeadSponsor = await isPortalUserLeadSponsorOnDeal(
+          dealId,
+          user.id,
+        );
+      } catch (leadErr) {
+        console.warn("patchDealOfferingOverview lead sponsor:", leadErr);
+      }
+      const payload = dealSaasPaymentRequiredPayload(
+        row,
+        { locked: true, reason: "unpaid" },
+        { viewerIsLeadSponsor },
+      );
+      payload.message =
+        "The lead sponsor pays when capital raising status moves to Open to Soft Commitment. The deal stays Coming Soon until that payment is complete.";
+      res.status(402).json(payload);
+      return;
+    }
     if (err instanceof Error && err.message === "VALIDATION" && "fieldErrors" in err) {
       const fieldErrors = (err as Error & { fieldErrors: unknown }).fieldErrors;
       res.status(400).json({
@@ -2091,6 +2131,16 @@ export async function putDeal(req: Request, res: Response): Promise<void> {
       }
     }
 
+    if (
+      !isPlatformAdminRole(actor?.role ?? user.userRole) &&
+      dealStageRevertRequiresPlatformAdmin(visible.dealStage, input.dealStage)
+    ) {
+      res.status(403).json({
+        message: DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE,
+      });
+      return;
+    }
+
     const assetPaths = await saveDealAssetFiles({
       files: fileList,
       dealId,
@@ -2246,6 +2296,16 @@ export async function patchDealStage(
       return;
     }
     if (await sendDealSaasLockIfNeeded(res, visible, scope)) return;
+
+    if (
+      !isPlatformAdminRole(user.userRole) &&
+      dealStageRevertRequiresPlatformAdmin(visible.dealStage, requestedStage)
+    ) {
+      res.status(403).json({
+        message: DEAL_STAGE_REVERT_PLATFORM_ADMIN_MESSAGE,
+      });
+      return;
+    }
 
     const updated = await updateDealStageById(dealId, requestedStage);
     if (updated === "INVALID_STAGE") {

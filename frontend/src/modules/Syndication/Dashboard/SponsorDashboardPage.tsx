@@ -83,7 +83,11 @@ function SyndicatingDashboard() {
           description={
             summary != null ? formatCount(summary.contactsCount) : "—"
           }
-          hintTitle="Contacts for the organization selected in the switcher."
+          hintTitle={
+            isPlatformAdmin()
+              ? "Every contact, across all organizations."
+              : "Contacts for the organization selected in the switcher."
+          }
         />
         <ToolStyleCard
           variant="metric"

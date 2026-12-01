@@ -6,6 +6,8 @@ import {
 } from "../../services/deal/dealAccess.service.js";
 import { requestedOrganizationIdFromRequest } from "../../services/org/orgResolution.service.js";
 import { resolveLpViewerEmailNorm } from "../../services/deal/dealLpViewerIdentity.service.js";
+import { getAddDealFormById } from "../../services/deal/dealForm.service.js";
+import { offeringAllowsFullInvestment } from "../../services/deal/dealLpInvestNowEligibility.service.js";
 import { sendInvestmentCommitmentNotifications } from "../../services/deal/investmentCommitmentEmail.service.js";
 
 function bodyString(v: unknown): string {
@@ -50,6 +52,14 @@ export async function postDealLpInvestorMyInvestNowCommitmentComplete(
       !(await assertDealIdReadableOrAssignedParticipant(dealId.trim(), scope))
     ) {
       res.status(404).json({ message: "Deal not found" });
+      return;
+    }
+    const dealRow = await getAddDealFormById(dealId.trim());
+    if (!offeringAllowsFullInvestment(dealRow)) {
+      res.status(403).json({
+        message:
+          "This offering is open for soft commitment only. A full investment is available when the status is Open to Investment.",
+      });
       return;
     }
 

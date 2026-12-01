@@ -28,6 +28,8 @@ test("suggests the smallest Co-GP package that contains the roster", () => {
   assert.equal(suggestedSeatBandForCoGpCount(6), "10");
   assert.equal(suggestedSeatBandForCoGpCount(10), "10");
   assert.equal(suggestedSeatBandForCoGpCount(11), "10plus");
+  assert.equal(suggestedSeatBandForCoGpCount(24), "10plus");
+  assert.equal(suggestedSeatBandForCoGpCount(25), "25");
 });
 
 test("11 co-sponsors on the 10+ package are not extra users", () => {
@@ -67,7 +69,9 @@ test("requires an upgrade only when the roster exceeds the current package", () 
   assert.equal(coGpSeatBandNeedsUpgrade("5", 6), true);
   assert.equal(coGpSeatBandNeedsUpgrade("10", 10), false);
   assert.equal(coGpSeatBandNeedsUpgrade("10", 11), true);
-  assert.equal(coGpSeatBandNeedsUpgrade("10plus", 25), false);
+  assert.equal(coGpSeatBandNeedsUpgrade("10plus", 24), false);
+  assert.equal(coGpSeatBandNeedsUpgrade("10plus", 25), true);
+  assert.equal(coGpSeatBandNeedsUpgrade("25", 25), false);
 });
 
 test("picks the lowest plan that covers offering size and co-sponsors", () => {
@@ -82,6 +86,10 @@ test("picks the lowest plan that covers offering size and co-sponsors", () => {
   assert.equal(economicPlanIdForDeal(4_000_000, 11), "running");
   assert.equal(economicPlanIdForDeal(6_000_000, 4), "growth");
   assert.equal(economicPlanIdForDeal(6_000_000, 11), "growth");
+  assert.equal(economicPlanIdForDeal(10_000_000, 1), "growth");
+  assert.equal(economicPlanIdForDeal(10_000_001, 1), "scale");
+  assert.equal(economicPlanIdForDeal(25_000_000, 1), "scale");
+  assert.equal(economicPlanIdForDeal(25_000_001, 1), "enterprise");
   assert.equal(economicPlanIdForDeal(1_000_000, 12), "starter");
 });
 
@@ -94,6 +102,9 @@ test("upgrade difference is the new package price minus the package already paid
   assert.equal((starterTen ?? 0) - (paid ?? 0), 20_000);
   assert.equal((runningTen ?? 0) - (paid ?? 0), 70_000);
   assert.equal(catalogPackagePriceCents("growth", "annual", "10plus"), 289_000);
+  assert.equal(catalogPackagePriceCents("starter", "annual", "25"), 259_000);
+  assert.equal(catalogPackagePriceCents("running", "monthly", "25"), 30_900);
+  assert.equal(catalogPackagePriceCents("growth", "annual", "25"), 359_000);
   assert.equal(priceGapCents(4_900, 14_900), 10_000);
   assert.equal(priceGapCents(14_900, 14_900), 0);
 });
@@ -102,6 +113,8 @@ test("allows a voluntary move to a larger Co-Sponsor package", () => {
   assert.equal(coGpSeatBandIsUpgrade("5", "10"), true);
   assert.equal(coGpSeatBandIsUpgrade("5", "10plus"), true);
   assert.equal(coGpSeatBandIsUpgrade("10", "10plus"), true);
+  assert.equal(coGpSeatBandIsUpgrade("10plus", "25"), true);
+  assert.equal(coGpSeatBandIsUpgrade("25", "25"), false);
   assert.equal(coGpSeatBandIsUpgrade("10", "5"), false);
   assert.equal(coGpSeatBandIsUpgrade("10", "10"), false);
 });

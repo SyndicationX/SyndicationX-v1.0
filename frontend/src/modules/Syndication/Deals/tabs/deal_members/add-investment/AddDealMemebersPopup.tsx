@@ -24,6 +24,7 @@ import {
   useState,
   type FormEvent,
 } from "react"
+import { useNavigate } from "react-router-dom"
 import type { ReactNode } from "react"
 import { toast } from "../../../../../../common/components/Toast"
 import {
@@ -117,11 +118,16 @@ import {
 import { InfoIconPanel } from "../../offering_details/FieldInfoHeading"
 import { YesNoCardRadioGroup } from "../../../../../../common/components/YesNoCardRadioGroup/YesNoCardRadioGroup"
 import { ExtraCompanyUserPayModal } from "../../../../company/ExtraCompanyUserPayModal"
+import { fetchCompanyBillingDeals } from "../../../../company/companyBillingApi"
+import { dealSaasBillingSettingsPath } from "../../../utils/dealSaasAccess"
 import {
-  CO_SPONSOR_SELF_SERVE_MAX,
+  getLeadSponsorCompanyIdsFromSession,
+} from "../../../../../../common/auth/roleUtils"
+import { getSessionOrganizationCompanyId } from "../../../../../../common/auth/sessionOrganization"
+import {
+  CO_SPONSOR_SEAT_UPGRADE_LABEL,
   CONTACT_SALES_LABEL,
   ExtraCompanyUserPaymentRequiredError,
-  isCompanyUserRosterRole,
   isCoSponsorRole,
   type ExtraCompanyUserPaymentRequired,
 } from "../../../utils/extraCompanyUserBilling"
@@ -326,6 +332,7 @@ export function AddInvestmentModal({
   onBackendAutosave,
   dealBlocksInvitationEmails = false,
 }: AddInvestmentModalProps) {
+  const navigate = useNavigate()
   const isInvestorEntry = addEntry === "investor"
   const isGpEntry = addEntry === "general_partner"
   const titleId = useId()
@@ -352,6 +359,9 @@ export function AddInvestmentModal({
     typeof setTimeout
   > | null>(null)
   const backendInvPostInFlightRef = useRef(false)
+  const coSponsorCapBlockedRef = useRef(false)
+  const contactSalesDismissedRef = useRef(false)
+  const seatUpgradeDismissedRef = useRef(false)
   const backendInvAutosaveInFlightRef = useRef(false)
   const [form, setForm] = useState<AddInvestmentFormValues>(emptyForm)
   const [replacementLeadSponsorContactId, setReplacementLeadSponsorContactId] =
@@ -457,40 +467,85 @@ export function AddInvestmentModal({
     [memberRosterForGate, excludeRowIdForLeadSponsorGate],
   )
 
-  const addingCoSponsorPastCap = useMemo(() => {
-    if (!isCoSponsorRole(form.investorRole)) return false
+  const coSponsorAddGate = useMemo(() => {
+    if (!isCoSponsorRole(form.investorRole)) {
+      return { addingNew: false, count: 0 }
+    }
     const selectedId = form.contactId.trim().toLowerCase()
-    const alreadyOnRoster = memberRosterForGate.some((row) => {
+    const alreadyCoSponsor = memberRosterForGate.some((row) => {
       if (row.id === excludeRowIdForLeadSponsorGate) return false
       const contactId = String(row.contactId ?? "").trim().toLowerCase()
       return (
         Boolean(selectedId) &&
         contactId === selectedId &&
-        isCompanyUserRosterRole(row.investorRole)
+        isCoSponsorRole(row.investorRole)
       )
     })
-    if (alreadyOnRoster) return false
-    const companyUserIds = new Set<string>()
+    if (alreadyCoSponsor) return { addingNew: false, count: 0 }
+    const coSponsorIds = new Set<string>()
     for (const row of memberRosterForGate) {
       if (row.id === excludeRowIdForLeadSponsorGate) continue
-      if (!isCompanyUserRosterRole(row.investorRole)) continue
+      if (!isCoSponsorRole(row.investorRole)) continue
       const contactId = String(row.contactId ?? "").trim().toLowerCase()
-      if (contactId) companyUserIds.add(contactId)
+      if (contactId) coSponsorIds.add(contactId)
     }
-    return companyUserIds.size >= CO_SPONSOR_SELF_SERVE_MAX
+    return {
+      addingNew: true,
+      count: coSponsorIds.size,
+    }
   }, [
     form.investorRole,
     form.contactId,
     memberRosterForGate,
     excludeRowIdForLeadSponsorGate,
   ])
-  const [serverCoSponsorCap, setServerCoSponsorCap] = useState(false)
+  const [forcedUpgradeSeat, setForcedUpgradeSeat] = useState<
+    "10" | "10plus" | "25" | null
+  >(null)
   const [contactSalesOpen, setContactSalesOpen] = useState(false)
-  const coSponsorCapReached = addingCoSponsorPastCap || serverCoSponsorCap
+  const [seatUpgradeOpen, setSeatUpgradeOpen] = useState(false)
+  const [coSponsorSeat, setCoSponsorSeat] = useState<string | null>(null)
+  const [twentyFivePackagePaid, setTwentyFivePackagePaid] = useState(false)
+  const addingCoSponsorPastPackage =
+    coSponsorAddGate.addingNew && coSponsorSeat != null
+  const seatUpgradeTarget = ((): "10" | "10plus" | "25" | null => {
+    if (forcedUpgradeSeat) return forcedUpgradeSeat
+    if (twentyFivePackagePaid || coSponsorSeat === "25") return null
+    if (!addingCoSponsorPastPackage) return null
+    const limit =
+      coSponsorSeat === "10plus" ? 24 : coSponsorSeat === "10" ? 10 : 5
+    if (coSponsorAddGate.count < limit) return null
+    const next = coSponsorAddGate.count + 1
+    if (next >= 25) return "25"
+    if (next >= 11) return "10plus"
+    return "10"
+  })()
+  const coSponsorAddBlocked = seatUpgradeTarget != null
+  coSponsorCapBlockedRef.current = coSponsorAddBlocked
+
+  function dismissContactSales() {
+    contactSalesDismissedRef.current = true
+    setContactSalesOpen(false)
+  }
+
+  function blockSeatUpgrade() {
+    const count = coSponsorAddGate.count
+    const next = count + 1
+    const target =
+      next >= 25 ? "25" : next >= 11 ? "10plus" : ("10" as const)
+    setForcedUpgradeSeat(target)
+    coSponsorCapBlockedRef.current = true
+    clearAddMemberDraft(dealId)
+    backendInvestmentIdRef.current = null
+    setBackendInvestmentId(null)
+    setError(null)
+    seatUpgradeDismissedRef.current = false
+    setSeatUpgradeOpen(true)
+  }
 
   useEffect(() => {
     if (isCoSponsorRole(form.investorRole)) return
-    setServerCoSponsorCap(false)
+    setForcedUpgradeSeat(null)
   }, [form.investorRole])
 
   const leadSponsorContactId = useMemo(
@@ -836,7 +891,7 @@ export function AddInvestmentModal({
           : {}),
       }
       /* 25+ co-sponsors: no draft row, and no $10 checkout. */
-      if (coSponsorCapReached) {
+      if (coSponsorAddBlocked) {
         clearAddMemberDraft(dealId)
         return
       }
@@ -858,7 +913,7 @@ export function AddInvestmentModal({
     restoreAddMemberSessionDraft,
     backendInvestmentId,
     backendLpInvestorId,
-    coSponsorCapReached,
+    coSponsorAddBlocked,
   ])
 
   backendInvestmentIdRef.current = backendInvestmentId
@@ -868,7 +923,7 @@ export function AddInvestmentModal({
   useEffect(() => {
     if (!getApiV1Base()) return
     if (!open || mode !== "add") return
-    if (coSponsorCapReached) return
+    if (coSponsorAddBlocked) return
     if (membersLoading) return
     if (!investorClassesReady) return
     if (isInvestorEntry && dealClasses.length === 0) return
@@ -889,6 +944,7 @@ export function AddInvestmentModal({
             ? { backendLpInvestorId: backendLpInvestorIdRef.current }
             : {}),
         }
+        if (coSponsorCapBlockedRef.current) return
         if (!addMemberDraftEligibleForBackendAutosave(draft)) return
 
         const values: AddInvestmentFormValues = withInvitationMailPolicy(
@@ -965,13 +1021,12 @@ export function AddInvestmentModal({
               null,
               { autosave: true },
             )
-            if (!result.ok && result.contactSales) {
-              clearAddMemberDraft(dealId)
-              backendInvestmentIdRef.current = null
-              setBackendInvestmentId(null)
-              setServerCoSponsorCap(true)
-              setError(null)
-              setContactSalesOpen(true)
+            if (
+              !result.ok &&
+              (result.seatUpgrade || result.contactSales) &&
+              isCoSponsorRole(values.investorRole)
+            ) {
+              blockSeatUpgrade()
               if (onBackendAutosave) await onBackendAutosave({ createdInvestment: true })
               return
             }
@@ -994,11 +1049,12 @@ export function AddInvestmentModal({
           const result = await postDealInvestment(dealId, values, null, {
             autosave: true,
           })
-          if (!result.ok && result.contactSales) {
-            clearAddMemberDraft(dealId)
-            setServerCoSponsorCap(true)
-            setError(null)
-            setContactSalesOpen(true)
+          if (
+            !result.ok &&
+            (result.seatUpgrade || result.contactSales) &&
+            isCoSponsorRole(values.investorRole)
+          ) {
+            blockSeatUpgrade()
             return
           }
           if (result.ok && result.mode === "api" && result.investmentId) {
@@ -1041,7 +1097,7 @@ export function AddInvestmentModal({
     dealBlocksInvitationEmails,
     isInvestorEntry,
     membersLoading,
-    coSponsorCapReached,
+    coSponsorAddBlocked,
     contactRows,
     platformContactRows,
     memberRows,
@@ -1070,7 +1126,7 @@ export function AddInvestmentModal({
       return
     }
     if (mode !== "add") return
-    if (coSponsorCapReached) {
+    if (coSponsorAddBlocked) {
       clearAddMemberDraft(dealId)
       return
     }
@@ -1086,7 +1142,7 @@ export function AddInvestmentModal({
     }
     if (!addMemberDraftHasContent(draft)) return
     saveAddMemberDraft(dealId, draft)
-  }, [open, mode, dealId, coSponsorCapReached])
+  }, [open, mode, dealId, coSponsorAddBlocked])
 
   useEffect(() => {
     if (!open) {
@@ -1592,14 +1648,61 @@ export function AddInvestmentModal({
   }
 
   useEffect(() => {
-    if (!open || !coSponsorCapReached) return
+    if (!open) return
+    const companyIds = [
+      ...new Set(
+        [
+          ...getLeadSponsorCompanyIdsFromSession(),
+          getSessionOrganizationCompanyId() ?? "",
+        ]
+          .map((id) => id.trim())
+          .filter(Boolean),
+      ),
+    ]
+    if (companyIds.length === 0) return
+    let cancelled = false
+    const dealKey = dealId.trim().toLowerCase()
+    void Promise.all(companyIds.map((id) => fetchCompanyBillingDeals(id))).then(
+      (results) => {
+        if (cancelled) return
+        const matching = results.flatMap((result) =>
+          result.ok ? result.deals : [],
+        ).filter((row) => row.id.trim().toLowerCase() === dealKey)
+        const paid = matching.some(
+          (row) => row.billed && row.seatBand === "25",
+        )
+        const seat = String(matching[0]?.seatBand ?? "")
+          .trim()
+          .toLowerCase()
+        setCoSponsorSeat(
+          seat === "10" || seat === "10plus" || seat === "25" || seat === "5"
+            ? seat
+            : "5",
+        )
+        setTwentyFivePackagePaid(paid)
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [open, dealId])
+
+  useEffect(() => {
+    if (!open || !isCoSponsorRole(form.investorRole)) {
+      seatUpgradeDismissedRef.current = false
+      setSeatUpgradeOpen(false)
+      return
+    }
+    if (!seatUpgradeTarget || seatUpgradeDismissedRef.current) return
     clearAddMemberDraft(dealId)
     setError(null)
-    setContactSalesOpen(true)
-  }, [open, coSponsorCapReached, dealId])
+    setSeatUpgradeOpen(true)
+  }, [open, seatUpgradeTarget, dealId, form.investorRole])
 
   function validateInvestmentStep1(): string | null {
-    if (coSponsorCapReached) return CONTACT_SALES_LABEL
+    if (isCoSponsorRole(form.investorRole) && seatUpgradeTarget) {
+      return CO_SPONSOR_SEAT_UPGRADE_LABEL
+    }
     if (!form.offeringId.trim()) return "Select an offering."
     if (!form.contactId.trim()) {
       return isInvestorEntry
@@ -1688,8 +1791,15 @@ export function AddInvestmentModal({
   async function performSave() {
     setError(null)
     const validationMessage = validateInvestmentStep1()
+    if (validationMessage === CO_SPONSOR_SEAT_UPGRADE_LABEL) {
+      setError(null)
+      seatUpgradeDismissedRef.current = false
+      setSeatUpgradeOpen(true)
+      return
+    }
     if (validationMessage === CONTACT_SALES_LABEL) {
       setError(null)
+      contactSalesDismissedRef.current = false
       setContactSalesOpen(true)
       return
     }
@@ -1726,13 +1836,12 @@ export function AddInvestmentModal({
       }
       const message =
         err instanceof Error ? err.message : "Could not save. Try again."
-      if (message === CONTACT_SALES_LABEL) {
-        clearAddMemberDraft(dealId)
-        backendInvestmentIdRef.current = null
-        setBackendInvestmentId(null)
-        setServerCoSponsorCap(true)
-        setError(null)
-        setContactSalesOpen(true)
+      if (
+        (message === CO_SPONSOR_SEAT_UPGRADE_LABEL ||
+          message === CONTACT_SALES_LABEL) &&
+        isCoSponsorRole(form.investorRole)
+      ) {
+        blockSeatUpgrade()
         return
       }
       setError(message)
@@ -2665,7 +2774,7 @@ export function AddInvestmentModal({
         className="um_modal_overlay deals_add_inv_no_company_overlay"
         role="presentation"
         onClick={(event) => {
-          if (event.target === event.currentTarget) setContactSalesOpen(false)
+          if (event.target === event.currentTarget) dismissContactSales()
         }}
       >
         <div
@@ -2681,23 +2790,120 @@ export function AddInvestmentModal({
             <button
               type="button"
               className="um_modal_close"
-              onClick={() => setContactSalesOpen(false)}
+              onClick={dismissContactSales}
               aria-label="Close"
             >
               <X size={20} strokeWidth={2} aria-hidden />
             </button>
           </div>
           <p className="um_modal_desc">
-            This deal already has 24 company users. Contact sales to add
-            another co-sponsor.
+            This deal already has 24 co-sponsors. Pay the 25+ Co-Sponsor
+            price, then you can add another co-sponsor. Admin sponsors can
+            still be added.
           </p>
           <div className="um_modal_actions">
             <button
               type="button"
-              className="um_btn_primary"
-              onClick={() => setContactSalesOpen(false)}
+              className="um_btn_secondary"
+              onClick={dismissContactSales}
             >
               Close
+            </button>
+            <button
+              type="button"
+              className="um_btn_primary"
+              onClick={() => {
+                dismissContactSales()
+                onClose()
+                navigate(
+                  dealSaasBillingSettingsPath(dealId, defaultOfferingLabel, {
+                    billing: "pay",
+                    seat: "25",
+                  }),
+                )
+              }}
+            >
+              View 25+ pricing
+            </button>
+          </div>
+        </div>
+      </div>
+    ) : null}
+    {seatUpgradeOpen ? (
+      <div
+        className="um_modal_overlay deals_add_inv_no_company_overlay"
+        role="presentation"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            seatUpgradeDismissedRef.current = true
+            setSeatUpgradeOpen(false)
+          }
+        }}
+      >
+        <div
+          className="um_modal um_modal_view"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="add-member-seat-upgrade-title"
+        >
+          <div className="um_modal_head">
+            <h3 id="add-member-seat-upgrade-title" className="um_modal_title">
+              Update plan
+            </h3>
+            <button
+              type="button"
+              className="um_modal_close"
+              onClick={() => {
+                seatUpgradeDismissedRef.current = true
+                setSeatUpgradeOpen(false)
+              }}
+              aria-label="Close"
+            >
+              <X size={20} strokeWidth={2} aria-hidden />
+            </button>
+          </div>
+          <p className="um_modal_desc">
+            This plan includes{" "}
+            {seatUpgradeTarget === "25"
+              ? "24"
+              : seatUpgradeTarget === "10plus"
+                ? "10"
+                : "5"}{" "}
+            co-sponsors. The{" "}
+            {seatUpgradeTarget === "25"
+              ? "25th"
+              : seatUpgradeTarget === "10plus"
+                ? "11th"
+                : "6th"}{" "}
+            co-sponsor was not added. Update the plan, then add them.
+          </p>
+          <div className="um_modal_actions">
+            <button
+              type="button"
+              className="um_btn_secondary"
+              onClick={() => {
+                seatUpgradeDismissedRef.current = true
+                setSeatUpgradeOpen(false)
+              }}
+            >
+              Close
+            </button>
+            <button
+              type="button"
+              className="um_btn_primary"
+              onClick={() => {
+                seatUpgradeDismissedRef.current = true
+                setSeatUpgradeOpen(false)
+                onClose()
+                navigate(
+                  dealSaasBillingSettingsPath(dealId, defaultOfferingLabel, {
+                    billing: "upgrade",
+                    seat: seatUpgradeTarget ?? "10",
+                  }),
+                )
+              }}
+            >
+              Update plan
             </button>
           </div>
         </div>

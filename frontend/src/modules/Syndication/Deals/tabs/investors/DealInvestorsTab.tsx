@@ -43,7 +43,8 @@ import {
   isAddMemberSessionDraftRedundantWithApiRows,
   loadAddMemberDraft,
 } from "../deal_members/add-investment/addMemberFormDraftStorage";
-import { notifyDealInvestorsExportAudit } from "../../api/dealInvestorsExportNotifyApi";
+import { isDealStageDraft } from "../../constants/deal-lifecycle/deal-stage";
+import { normalizeDealStatus } from "../../constants/deal-lifecycle/deal-status";
 import { InviteMailStatusBadge } from "./InviteMailStatusBadge";
 import { DealTableHyphen, isTableHyphen } from "./DealTableHyphen";
 import {
@@ -134,6 +135,7 @@ import {
 import { INVESTMENT_STATUS_APPROVE_FUND } from "../../constants/investment-status";
 import { formatMemberUsername } from "../../../usermanagement/memberAdminShared";
 import { fetchDistributionSetup } from "../../distribution-setup/api/distributionSetupApi";
+import { notifyDealInvestorsExportAudit } from "../../api/dealInvestorsExportNotifyApi";
 import {
   buildDealInvestorsExportCsv,
   dealInvestorRowExportKey,
@@ -2261,6 +2263,17 @@ function DealInvestorsPopulated({
                 type="button"
                 className="um_btn_primary deal_investors_add_investor_btn"
                 onClick={onAddInvestor}
+                disabled={
+                  isDealStageDraft(dealDetail?.dealStage) ||
+                  normalizeDealStatus(dealDetail?.offeringStatus) === "closed"
+                }
+                title={
+                  isDealStageDraft(dealDetail?.dealStage)
+                    ? "Investors can be added after the deal leaves Draft. General partners can be added now."
+                    : normalizeDealStatus(dealDetail?.offeringStatus) === "closed"
+                      ? "This deal is closed. No new investors can be added."
+                      : undefined
+                }
               >
                 <Plus size={18} strokeWidth={2} aria-hidden />
                 Add Investor
@@ -3063,6 +3076,8 @@ export const DealInvestorsTab = forwardRef<
           setViewInvestorRow(row);
         }}
         onAddInvestor={() => {
+          if (isDealStageDraft(dealDetail?.dealStage)) return;
+          if (normalizeDealStatus(dealDetail?.offeringStatus) === "closed") return;
           setEditLpRow(null);
           setLpResumeAddMemberDraft(false);
           setAddLpInvestorOpen(true);

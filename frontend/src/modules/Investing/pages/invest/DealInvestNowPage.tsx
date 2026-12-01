@@ -55,7 +55,7 @@ import {
 } from "@/modules/Syndication/Deals/types/deal-investors.types"
 import type { DealInvestorClass } from "@/modules/Syndication/Deals/types/deal-investor-class.types"
 import { investorOnboardingSelectableClasses } from "@/modules/Syndication/Deals/utils/investorClassOverviewFields"
-import { canInvestorCommitInvestOrOnboard } from "@/modules/Syndication/Deals/constants/deal-lifecycle"
+import { canInvestorCommitInvestOrOnboard, getDealStatusRules } from "@/modules/Syndication/Deals/constants/deal-lifecycle"
 import { dealWorkspacePath } from "@/modules/Syndication/Deals/utils/dealWorkspacePath"
 import { dealInvestNowPath } from "@/modules/Syndication/Deals/utils/dealInvestNowPath"
 import { DealSaasPaywallModal } from "@/modules/Syndication/Deals/components/DealSaasPaywallModal"
@@ -217,6 +217,7 @@ export function DealInvestNowPage() {
   const [fieldErrors, setFieldErrors] = useState<InvestNowFieldErrors>({})
 
   const [dealName, setDealName] = useState("")
+  const [offeringStatus, setOfferingStatus] = useState<string | null>(null)
   const [closeDate, setCloseDate] = useState<string | null>(null)
   const [offeringSize, setOfferingSize] = useState("")
   const [selectedInvestorClassId, setSelectedInvestorClassId] = useState("")
@@ -345,13 +346,17 @@ export function DealInvestNowPage() {
     [esignTemplate, questionnaireConfig, esignCategoryId],
   )
 
+  const softCommitOnly =
+    getDealStatusRules(offeringStatus).investmentMode === "soft_commitment"
+
   const flowSteps = useMemo(
     () =>
       buildInvestNowFlowSteps({
-        showQuestionnaire: questionnaireInFlow,
-        visibleSections: visibleQuestionnaireSections,
+        showQuestionnaire: questionnaireInFlow && !softCommitOnly,
+        visibleSections: softCommitOnly ? [] : visibleQuestionnaireSections,
+        softCommitOnly,
       }),
-    [questionnaireInFlow, visibleQuestionnaireSections],
+    [questionnaireInFlow, visibleQuestionnaireSections, softCommitOnly],
   )
 
   const currentStep = flowSteps[stepIndex] ?? flowSteps[0]
@@ -388,16 +393,25 @@ export function DealInvestNowPage() {
           profileId: saved.profileId,
         })
       : undefined
-    const idx = investNowNav.phaseId
-      ? investNowStepIndexForPhaseId(investNowNav.phaseId, flowSteps)
-      : investNowStepIndexFromSavedProgress({
+    const esignWasSent = draftRow ? investorEsignWasSent(draftRow) : false
+    const savedStatus = String(saved.status ?? "").trim().toLowerCase()
+    const softCommittedResume =
+      savedStatus === "soft committed" || savedStatus === "soft commitment"
+    const phaseId = investNowNav.phaseId
+    const openSavedStep =
+      !phaseId ||
+      (phaseId === "esignatures" && softCommittedResume && !esignWasSent)
+    const idx = openSavedStep
+      ? investNowStepIndexFromSavedProgress({
           saved,
-          showQuestionnaire: questionnaireInFlow,
-          visibleSections: visibleQuestionnaireSections,
+          showQuestionnaire: questionnaireInFlow && !softCommitOnly,
+          visibleSections: softCommitOnly ? [] : visibleQuestionnaireSections,
           questionnaireConfig,
-          esignWasSent: draftRow ? investorEsignWasSent(draftRow) : false,
+          esignWasSent,
+          softCommitOnly,
         })
-    setStepIndex(idx)
+      : investNowStepIndexForPhaseId(phaseId, flowSteps)
+    setStepIndex(Math.min(idx, Math.max(0, flowSteps.length - 1)))
     resumeStepAppliedRef.current = flowKey
   }, [
     entryMode,
@@ -412,6 +426,7 @@ export function DealInvestNowPage() {
     dealInvestors,
     flowSteps,
     investNowNav.phaseId,
+    softCommitOnly,
   ])
 
   useEffect(() => {
@@ -517,6 +532,7 @@ export function DealInvestNowPage() {
         const name =
           deal.dealName?.trim() || deal.propertyName?.trim() || "Deal"
         setDealName(name)
+        setOfferingStatus(deal.offeringStatus ?? null)
         setCloseDate(deal.closeDate)
         setOfferingSize(deal.offeringSize?.trim() ?? "")
         setAppDocumentTitle(`Invest — ${name}`)
@@ -1739,16 +1755,28 @@ export function DealInvestNowPage() {
 
   const saveCommitment = useCallback(async (): Promise<string | null> => {
     const n = parseMoneyDigits(String(amount).trim())
+    const currentStatus = status.trim().toLowerCase()
+    const readyToSign =
+      currentStatus === "soft committed" ||
+      currentStatus === "soft commitment" ||
+      !currentStatus ||
+      currentStatus === "open to investment"
+    const nextStatus = readyToSign ? "Ready to sign" : status.trim()
     const err = await persistInvestNowProgress({
       committedAmount: String(n),
-      w9Form: investNowW9FormApiPayload(w9Values),
+      status: nextStatus,
+      w9Form: {
+        ...investNowW9FormApiPayload(w9Values),
+        w9_completed: "yes",
+      },
       ...(Object.keys(questionnaireAnswers).length > 0
         ? { questionnaireAnswers }
         : {}),
     })
     if (err) return err
+    setStatus(nextStatus)
     return null
-  }, [amount, w9Values, questionnaireAnswers, persistInvestNowProgress])
+  }, [amount, w9Values, questionnaireAnswers, persistInvestNowProgress, status])
 
   const saveDraftForMissingEsign = useCallback(async (): Promise<string | null> => {
     const n = parseMoneyDigits(String(amount).trim())
@@ -1765,6 +1793,7 @@ export function DealInvestNowPage() {
     })
     setSubmitting(false)
     if (err) return err
+    setStatus("Soft committed")
 
     upsertRuntimeInvestmentRow({
       dealId,
@@ -2056,6 +2085,17 @@ export function DealInvestNowPage() {
   ])
 
   const onSaveSoftCommitment = useCallback(async () => {
+    const nextFieldErrors = validateInvestNowInvestmentFields({
+      amount,
+      fundingMethod,
+      investorClasses,
+      selectedInvestorClassId,
+      minimumInvestmentAmount,
+    })
+    if (hasInvestNowFieldErrors(nextFieldErrors)) {
+      reportInvestNowFieldValidation(nextFieldErrors)
+      return
+    }
     const draftErr = await saveDraftForMissingEsign()
     if (draftErr) {
       setDraftSavedModalOpen(false)
@@ -2068,7 +2108,16 @@ export function DealInvestNowPage() {
     setDraftSavedModalOpen(false)
     toast.success("Saved as soft commit", "Proceed to pending")
     goToPendingInvestments()
-  }, [saveDraftForMissingEsign, goToPendingInvestments])
+  }, [
+    amount,
+    fundingMethod,
+    investorClasses,
+    selectedInvestorClassId,
+    minimumInvestmentAmount,
+    reportInvestNowFieldValidation,
+    saveDraftForMissingEsign,
+    goToPendingInvestments,
+  ])
 
   const onEsignSignedComplete = useCallback(
     async (result: { esignCompleted: boolean }) => {
@@ -2525,7 +2574,11 @@ export function DealInvestNowPage() {
               <FormHeadingWithInfo
                 as="h1"
                 className="deals_list_title"
-                title={`Invest now — ${dealName}`}
+                title={
+                  softCommitOnly
+                    ? `Soft commit — ${dealName}`
+                    : `Invest now — ${dealName}`
+                }
                 info={stepSubtitle ? <p>{stepSubtitle}</p> : undefined}
               />
             </div>
@@ -2533,6 +2586,7 @@ export function DealInvestNowPage() {
           <InvestNowFlowStepper
             activePhaseId={activeStepperPhaseId}
             includeQuestionnaire={questionnaireInFlow}
+            softCommitOnly={softCommitOnly}
           />
         </div>
       </header>
@@ -2608,14 +2662,22 @@ export function DealInvestNowPage() {
                   type="button"
                   className="um_btn_primary"
                   disabled={
-                    submitting || esignLoading || investorSignatureStillRequired
+                    softCommitOnly
+                      ? submitting
+                      : submitting ||
+                        esignLoading ||
+                        investorSignatureStillRequired
                   }
                   title={
-                    investorSignatureStillRequired
-                      ? "Sign the documents before finishing"
-                      : undefined
+                    softCommitOnly
+                      ? undefined
+                      : investorSignatureStillRequired
+                        ? "Sign the documents before finishing"
+                        : undefined
                   }
-                  onClick={() => void onFinish()}
+                  onClick={() =>
+                    void (softCommitOnly ? onSaveSoftCommitment() : onFinish())
+                  }
                 >
                   {submitting ? (
                     <>
@@ -2630,7 +2692,7 @@ export function DealInvestNowPage() {
                   ) : (
                     <>
                       <CircleCheck size={16} strokeWidth={2} aria-hidden />
-                      Finish
+                      {softCommitOnly ? "Save soft commitment" : "Finish"}
                     </>
                   )}
                 </button>

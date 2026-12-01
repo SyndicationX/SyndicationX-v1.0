@@ -74,6 +74,7 @@ import {
   isCompanyAdmin,
   isPlatformAdmin,
 } from "../../../common/auth/roleUtils";
+import { getSessionUserId } from "../../../common/auth/sessionUserId";
 import { dealStageLabel } from "../dealsDashboardUtils";
 import { formatDealListDateDisplay } from "../Deals/dealsListDisplay";
 import { dealStageChipCompactClassName } from "../Deals/utils/dealStageChip";
@@ -94,7 +95,7 @@ import "../Deals/components/deal-stage-change-modal.css";
 
 type BillingSubTab = "pricing" | "deals" | "payment-methods" | "payment-history";
 type InvoiceRow = CompanyBillingInvoice;
-type SeatBand = "5" | "10" | "10plus";
+type SeatBand = "5" | "10" | "10plus" | "25";
 
 function dealRowIsPayable(row: CompanyDealBillingRow): boolean {
   if (row.archived) return false;
@@ -195,6 +196,10 @@ const PRICE_ENV_HINT: Record<
       monthly: "STARTER_10_PLUS_MONTH_PRICING",
       annual: "STARTER_10_PLUS_YEARLY_PRICING",
     },
+    "25": {
+      monthly: "CUSTOM_STARTER_25_MONTH_PRICING",
+      annual: "CUSTOM_STARTER_25_YEARLY_PRICING",
+    },
   },
   running: {
     "5": {
@@ -208,6 +213,10 @@ const PRICE_ENV_HINT: Record<
     "10plus": {
       monthly: "RUNNING_10_PLUS_MONTH_PRICING",
       annual: "RUNNING_10_PLUS_YEARLY_PRICING",
+    },
+    "25": {
+      monthly: "CUSTOM_RUNNING_STARTER_25_MONTH_PRICING",
+      annual: "CUSTOM_RUNNING_STARTER_25_YEARLY_PRICING",
     },
   },
   growth: {
@@ -223,6 +232,10 @@ const PRICE_ENV_HINT: Record<
       monthly: "GROWTH_10_PLUS_MONTH_PRICING",
       annual: "GROWTH_10_PLUS_YEARLY_PRICING",
     },
+    "25": {
+      monthly: "CUSTOM_GROWTH_STARTER_25_MONTH_PRICING",
+      annual: "CUSTOM_GROWTH_STARTER_25_YEARLY_PRICING",
+    },
   },
   scale: {
     "5": {
@@ -237,6 +250,10 @@ const PRICE_ENV_HINT: Record<
       monthly: "SCALE_10_PLUS_MONTH_PRICING",
       annual: "SCALE_10_PLUS_YEARLY_PRICING",
     },
+    "25": {
+      monthly: "SCALE_25_MONTH_PRICING",
+      annual: "SCALE_25_YEARLY_PRICING",
+    },
   },
   enterprise: {
     "5": {
@@ -250,6 +267,10 @@ const PRICE_ENV_HINT: Record<
     "10plus": {
       monthly: "ENTERPRISE_10_PLUS_MONTH_PRICING",
       annual: "ENTERPRISE_10_PLUS_YEARLY_PRICING",
+    },
+    "25": {
+      monthly: "ENTERPRISE_25_MONTH_PRICING",
+      annual: "ENTERPRISE_25_YEARLY_PRICING",
     },
   },
 };
@@ -280,6 +301,7 @@ const DEAL_TIERS: DealTier[] = [
       "5": { monthly: 149, annual: 1490 },
       "10": { monthly: 169, annual: 1690 },
       "10plus": { monthly: 189, annual: 1890 },
+      "25": { monthly: 259, annual: 2590 },
     },
   },
   {
@@ -293,6 +315,7 @@ const DEAL_TIERS: DealTier[] = [
       "5": { monthly: 199, annual: 1990 },
       "10": { monthly: 229, annual: 2190 },
       "10plus": { monthly: 249, annual: 2490 },
+      "25": { monthly: 309, annual: 3090 },
     },
   },
   {
@@ -306,6 +329,7 @@ const DEAL_TIERS: DealTier[] = [
       "5": { monthly: 249, annual: 2490 },
       "10": { monthly: 269, annual: 2690 },
       "10plus": { monthly: 289, annual: 2890 },
+      "25": { monthly: 359, annual: 3590 },
     },
   },
   {
@@ -314,11 +338,12 @@ const DEAL_TIERS: DealTier[] = [
     dealSize: "Up to $25M deal",
     companyUsers: 4,
     featured: false,
-    enabled: false,
+    enabled: true,
     prices: {
       "5": { monthly: 399, annual: 3990 },
       "10": { monthly: 419, annual: 4190 },
       "10plus": { monthly: 439, annual: 4390 },
+      "25": { monthly: 509, annual: 5090 },
     },
   },
   {
@@ -327,31 +352,60 @@ const DEAL_TIERS: DealTier[] = [
     dealSize: "Up to $50M deal",
     companyUsers: 5,
     featured: false,
-    enabled: false,
+    enabled: true,
     prices: {
       "5": { monthly: 599, annual: 5990 },
       "10": { monthly: 619, annual: 6190 },
       "10plus": { monthly: 639, annual: 6390 },
+      "25": { monthly: 709, annual: 7090 },
     },
   },
 ];
+
+const SPONSOR_TWENTY_FIVE_PRICING_KEY = "sx.billing.sponsorTwentyFive";
+
+function sponsorTwentyFiveStorageKey(): string {
+  const userId = getSessionUserId().trim().toLowerCase();
+  return userId
+    ? `${SPONSOR_TWENTY_FIVE_PRICING_KEY}.${userId}`
+    : SPONSOR_TWENTY_FIVE_PRICING_KEY;
+}
+
+function sponsorOpenedTwentyFivePricing(): boolean {
+  try {
+    return localStorage.getItem(sponsorTwentyFiveStorageKey()) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function rememberSponsorOpenedTwentyFivePricing(): void {
+  try {
+    localStorage.setItem(sponsorTwentyFiveStorageKey(), "1");
+  } catch {
+    /* ignore private-mode storage failures */
+  }
+}
 
 const CO_SPONSOR_OPTIONS: readonly { id: SeatBand; label: string }[] = [
   { id: "5", label: "5" },
   { id: "10", label: "10" },
   { id: "10plus", label: "10+" },
+  { id: "25", label: "25+" },
 ];
 
-/** 1–5 co-sponsors use the 5 package, 6–10 the 10 package, 11+ the 10+ package. */
+/** 1–5 use the 5 package, 6–10 the 10 package, 11–24 the 10+ package, 25+ the 25 package. */
 function seatBandForCoSponsors(count: number): SeatBand {
   const n = Math.floor(Number(count) || 0);
+  if (n >= 25) return "25";
   if (n >= 11) return "10plus";
   if (n >= 6) return "10";
   return "5";
 }
 
-/** Table row for the package: 5th price, 10th price, or 12th price. */
+/** Table row for the package: 5th price, 10th price, 12th price, or the 25+ price. */
 function includedCoSponsorsForSeat(seat: SeatBand): number {
+  if (seat === "25") return 25;
   if (seat === "10plus") return 12;
   if (seat === "10") return 10;
   return 5;
@@ -402,13 +456,22 @@ function coGpsForCatalog(
   coGpCount: number | null | undefined,
   seat: SeatBand,
 ): number {
-  if (seat === "5" || seat === "10" || seat === "10plus") {
+  if (seat === "5" || seat === "10" || seat === "10plus" || seat === "25") {
     return includedCoSponsorsForSeat(seat);
   }
   const n = Number(coGpCount);
   if (Number.isFinite(n) && n > 0) return pricingCountForCoSponsors(n);
   return 5;
 }
+
+/** Yearly 25+ prices from the pricing sheet. Monthly is one tenth (two months free). */
+const CO_GP_25: Record<DealTier["id"], { monthly: number; annual: number }> = {
+  starter: { monthly: 259, annual: 2590 },
+  running: { monthly: 309, annual: 3090 },
+  growth: { monthly: 359, annual: 3590 },
+  scale: { monthly: 509, annual: 5090 },
+  enterprise: { monthly: 709, annual: 7090 },
+};
 
 function priceFromTable(
   table: Record<DealTier["id"], readonly number[]>,
@@ -420,14 +483,13 @@ function priceFromTable(
 }
 
 function coSponsorRangeLabel(seat: SeatBand): string {
-  if (seat === "10plus") return "10+ co-sponsors";
+  if (seat === "25") return "25+ co-sponsors";
+  if (seat === "10plus") return "11 to 24 co-sponsors";
   if (seat === "10") return "6 to 10 co-sponsors";
   return "1 to 5 co-sponsors";
 }
 
 function coSponsorPackageCopy(seat: SeatBand): string {
-  // 10+ co-sponsors use the same 12 co-sponsor price.
-  // Each co-sponsor beyond 12 is $10.
   return `Includes ${coSponsorRangeLabel(seat)}.`;
 }
 
@@ -436,6 +498,10 @@ function planPrice(
   cycle: "monthly" | "annually",
   coGpCount: number,
 ): number {
+  if (coGpCount >= 25) {
+    const row = CO_GP_25[tierId];
+    return cycle === "monthly" ? row.monthly : row.annual;
+  }
   const table = cycle === "monthly" ? CO_GP_MONTHLY : CO_GP_ANNUAL;
   return priceFromTable(table, tierId, coGpCount);
 }
@@ -605,6 +671,7 @@ function previousPlanPrice(
   cycle: "monthly" | "annually",
   coGpCount: number,
 ): number {
+  if (coGpCount >= 25) return planPrice(tierId, cycle, coGpCount);
   const table = cycle === "monthly" ? CO_GP_MONTHLY_WAS : CO_GP_ANNUAL_WAS;
   return priceFromTable(table, tierId, coGpCount);
 }
@@ -699,6 +766,7 @@ function planTierRank(planId: string | null | undefined): number {
 }
 
 function seatTierRank(seat: string | null | undefined): number {
+  if (seat === "25") return 4;
   if (seat === "10plus") return 3;
   if (seat === "10") return 2;
   if (seat === "5") return 1;
@@ -725,7 +793,7 @@ function billingTierId(planId: string | null | undefined): DealTier["id"] | null
 }
 
 function knownSeatBand(seat: string | null | undefined): SeatBand | null {
-  if (seat === "5" || seat === "10" || seat === "10plus") return seat;
+  if (seat === "5" || seat === "10" || seat === "10plus" || seat === "25") return seat;
   return null;
 }
 
@@ -803,8 +871,33 @@ function suggestedPlanIdForDeal(
   const raw = String(row?.suggestedPlanId ?? "")
     .trim()
     .toLowerCase();
-  if (raw === "starter" || raw === "running" || raw === "growth") return raw;
+  if (
+    raw === "starter" ||
+    raw === "running" ||
+    raw === "growth" ||
+    raw === "scale" ||
+    raw === "enterprise"
+  ) {
+    return raw;
+  }
   return "starter";
+}
+
+function dealQualifiesForPlan(
+  row: CompanyDealBillingRow,
+  tierId: "scale" | "enterprise",
+): boolean {
+  return (
+    billingTierId(row.suggestedPlanId) === tierId ||
+    billingTierId(row.planId) === tierId
+  );
+}
+
+function dealQualifiesForTwentyFive(row: CompanyDealBillingRow): boolean {
+  const count = Math.max(0, Math.floor(Number(row.coGpCount) || 0));
+  return (
+    count >= 25 || row.seatBand === "25" || row.suggestedSeatBand === "25"
+  );
 }
 
 function billingCycleLabel(cycle: string | null | undefined): string {
@@ -1635,21 +1728,10 @@ function billingCycleSelectValue(
 }
 
 function catalogSeatBand(row: CompanyDealBillingRow): SeatBand {
-  if (row.seatBand === "10" || row.seatBand === "10plus" || row.seatBand === "5") {
-    return row.seatBand;
-  }
-  if (
-    row.suggestedSeatBand === "10" ||
-    row.suggestedSeatBand === "10plus" ||
-    row.suggestedSeatBand === "5"
-  ) {
-    return row.suggestedSeatBand;
-  }
-  return "5";
+  return knownSeatBand(row.seatBand) ?? knownSeatBand(row.suggestedSeatBand) ?? "5";
 }
 
 function catalogPlanAmountDollars(row: CompanyDealBillingRow): number | null {
-  if (dealIsNotBilled(row)) return null;
   const id = String(dealPlanId(row) ?? "").trim().toLowerCase();
   const tier = DEAL_TIERS.find((t) => t.id === id);
   if (!tier) return null;
@@ -1683,8 +1765,8 @@ function latestInvoiceAmountForDeal(
 function resolvedIncludedCoGps(deal: CompanyDealBillingRow): number | null {
   const seatBand = catalogSeatBand(deal);
   const count = Math.max(0, Number(deal.coGpCount ?? 0) || 0);
-  // 11+ co-sponsors are on the flat 10+ price, even if an older seat was stored.
-  if (seatBand === "10plus" || count >= 11) return null;
+  // 11–24 are on the flat 10+ price. 25+ is its own flat package.
+  if (seatBand === "25" || seatBand === "10plus" || count >= 11) return null;
   if (seatBand === "10") return 10;
   if (seatBand === "5") return 5;
   const fromApi = Number(deal.includedCoGps);
@@ -1721,7 +1803,7 @@ function extraCoGpDetail(deal: CompanyDealBillingRow): {
 function extraCompanyUserAmountParts(
   row: CompanyDealBillingRow,
 ): { paidLabel: string | null; dueLabel: string | null } {
-  if (dealIsNotBilled(row)) {
+  if (!dealPlanId(row)) {
     return { paidLabel: null, dueLabel: null };
   }
   const detail = extraCoGpDetail(row);
@@ -1741,7 +1823,7 @@ function dealAmountSearchText(
   row: CompanyDealBillingRow,
   invoices: CompanyBillingInvoice[],
 ): string {
-  if (dealIsNotBilled(row)) return "—";
+  if (!dealPlanId(row)) return "—";
   const extra = extraCompanyUserAmountParts(row);
   return [
     latestInvoiceAmountForDeal(
@@ -1800,7 +1882,7 @@ function DealAmountCell({
   row: CompanyDealBillingRow;
   invoices: CompanyBillingInvoice[];
 }) {
-  if (dealIsNotBilled(row)) {
+  if (!dealPlanId(row)) {
     return <span>—</span>;
   }
   const upgrade = upgradeDifferenceDollars(row);
@@ -1979,6 +2061,8 @@ function BillingPricingPanel({
   initialDealName,
   allowPayment = true,
   voluntaryUpgrade = false,
+  offerTwentyFive = false,
+  offerSeat = null,
 }: {
   billingCycle: "monthly" | "annually";
   onBillingCycleChange: (cycle: "monthly" | "annually") => void;
@@ -1992,21 +2076,38 @@ function BillingPricingPanel({
   allowPayment?: boolean;
   /** Paid deal: the sponsor may move onto a higher plan than the one already billed. */
   voluntaryUpgrade?: boolean;
+  /** Opened from the 25+ co-sponsor prompt, before the roster reaches 25. */
+  offerTwentyFive?: boolean;
+  /** Open pricing on this co-sponsor package. */
+  offerSeat?: "10" | "10plus" | "25" | null;
 }) {
   const wizardMode =
     allowPayment && Boolean((initialDealId ?? "").trim());
-  const [seatBand, setSeatBand] = useState<SeatBand | null>("5");
+  const [seatBand, setSeatBand] = useState<SeatBand | null>(
+    offerSeat ?? (offerTwentyFive ? "25" : "5"),
+  );
   const [wizardCycle, setWizardCycle] = useState<"monthly" | "annually" | null>(
-    null,
+    "monthly",
   );
   useEffect(() => {
     if (!wizardMode) return;
     setWizardCycle((current) => current ?? billingCycle);
   }, [wizardMode, billingCycle]);
+  useEffect(() => {
+    if (offerSeat) {
+      setSeatBand(offerSeat);
+      return;
+    }
+    if (!offerTwentyFive) return;
+    setSeatBand("25");
+  }, [offerSeat, offerTwentyFive]);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
   const [portalBusy, setPortalBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [complimentaryNoticeOpen, setComplimentaryNoticeOpen] = useState(false);
+  const [complimentaryUntil, setComplimentaryUntil] = useState<string | null>(
+    null,
+  );
   const [appliedCoupon, setAppliedCoupon] = useState<BillingCouponPreview | null>(null);
   const [couponModalOpen, setCouponModalOpen] = useState(false);
   const [payableDeals, setPayableDeals] = useState<CompanyDealBillingRow[]>([]);
@@ -2132,15 +2233,41 @@ function BillingPricingPanel({
   const cycleSelected = wizardMode ? wizardCycle != null : true;
   const seatsSelected = seatBand != null;
   const membersEnabled = wizardMode
-    ? Boolean(payDealId) && cycleSelected
+    ? Boolean(payDealId) && (cycleSelected || offerTwentyFive)
     : true;
   const planCardsEnabled = wizardMode
     ? membersEnabled && seatsSelected
     : true;
   const displayCycle: "monthly" | "annually" =
     (wizardMode ? wizardCycle : billingCycle) ?? "monthly";
-  const displaySeat: SeatBand = seatBand ?? "5";
+  const platformAdmin = isPlatformAdmin();
+  const qualifyingDeals =
+    wizardMode && selectedDeal ? [selectedDeal] : payableDeals;
+  const showTwentyFive =
+    offerTwentyFive ||
+    platformAdmin ||
+    qualifyingDeals.some(dealQualifiesForTwentyFive);
+  const showScale =
+    platformAdmin ||
+    qualifyingDeals.some((row) => dealQualifiesForPlan(row, "scale"));
+  const showEnterprise =
+    platformAdmin ||
+    qualifyingDeals.some((row) => dealQualifiesForPlan(row, "enterprise"));
+  const displaySeat: SeatBand =
+    !showTwentyFive && seatBand === "25" ? "10plus" : seatBand ?? "5";
   const appropriatePlanId = suggestedPlanIdForDeal(selectedDeal);
+  const dealBeingPaid = selectedDeal
+    ? dealRowCheckoutAllowed(selectedDeal)
+    : false;
+  const requiredSeat: SeatBand | null =
+    selectedDeal && dealBeingPaid
+      ? knownSeatBand(selectedDeal.suggestedSeatBand) ??
+        seatBandForCoSponsors(Number(selectedDeal.coGpCount) || 0)
+      : null;
+  const requiredGap =
+    selectedDeal && selectedDeal.billed && dealBeingPaid
+      ? upgradeDifferenceDollars(selectedDeal)
+      : null;
 
   useEffect(() => {
     if (selectedDeal?.includedCoGps === null) {
@@ -2153,7 +2280,7 @@ function BillingPricingPanel({
       setExtraCompanyUsers(Math.max(0, count - included));
       return;
     }
-    if (seatBand === "10plus" || count >= 11) {
+    if (seatBand === "10plus" || seatBand === "25" || count >= 11) {
       setExtraCompanyUsers(0);
       return;
     }
@@ -2169,17 +2296,21 @@ function BillingPricingPanel({
 
   useEffect(() => {
     if (!wizardMode || !selectedDeal) return;
-    const cycle = billingCycleSelectValue(selectedDeal.billingCycle);
-    if (cycle === "monthly" || cycle === "annually") {
-      setWizardCycle(cycle);
+    if (offerSeat) {
+      setSeatBand(offerSeat);
+      return;
+    }
+    if (offerTwentyFive) {
+      setSeatBand("25");
+      return;
     }
     const count = Number(selectedDeal.coGpCount);
     if (Number.isFinite(count) && count >= 0) {
       setSeatBand(seatBandForCoSponsors(count));
       return;
     }
-    const currentSeat = selectedDeal.seatBand;
-    if (currentSeat === "10plus" || currentSeat === "10" || currentSeat === "5") {
+    const currentSeat = knownSeatBand(selectedDeal.seatBand);
+    if (currentSeat) {
       setSeatBand(currentSeat);
       return;
     }
@@ -2191,6 +2322,8 @@ function BillingPricingPanel({
     selectedDeal?.billingCycle,
     selectedDeal?.coGpCount,
     selectedDeal?.seatBand,
+    offerTwentyFive,
+    offerSeat,
   ]);
 
   const activePlanId = billingStatus?.planId?.trim().toLowerCase() ?? "";
@@ -2222,6 +2355,28 @@ function BillingPricingPanel({
   const handleChoosePlan = async (tierId: DealTier["id"]) => {
     setActionError("");
     if (selectedDeal ? !dealRowCheckoutAllowed(selectedDeal) : !platformSaasBillingHasStarted()) {
+      if (allowPayment && payCompanyId && payDealId && seatBand) {
+        setBusyPlanId(tierId);
+        const saved = await startCompanyBillingCheckout(
+          payCompanyId,
+          tierId,
+          displayCycle,
+          seatBand,
+          payDealId,
+          extraCompanyUsers,
+          appliedCoupon?.code,
+        );
+        setBusyPlanId(null);
+        if (saved.ok && saved.url) {
+          window.location.assign(saved.url);
+          return;
+        }
+      }
+      setComplimentaryUntil(
+        selectedDeal
+          ? formatSaasBillingStartIsoDisplay(selectedDeal.saasBillingStartsAt)
+          : null,
+      );
       setComplimentaryNoticeOpen(true);
       return;
     }
@@ -2247,6 +2402,18 @@ function BillingPricingPanel({
     }
     if (!seatBand) {
       setActionError("Choose how many Co-Sponsors you need first.");
+      return;
+    }
+    if (tierId === "scale" && !showScale) {
+      setActionError("Scale is for deals above $10M.");
+      return;
+    }
+    if (tierId === "enterprise" && !showEnterprise) {
+      setActionError("Enterprise is for deals above $25M.");
+      return;
+    }
+    if (seatBand === "25" && !showTwentyFive) {
+      setActionError("25+ is for a deal with 25 or more Co-Sponsors.");
       return;
     }
     if (wizardMode && tierId !== appropriatePlanId) {
@@ -2297,7 +2464,11 @@ function BillingPricingPanel({
       payDealId,
       extraCompanyUsers,
       appliedCoupon?.code,
-      voluntaryUpgrade ? "plan" : undefined,
+      voluntaryUpgrade
+        ? "plan"
+        : requiredGap && requiredGap.due > 0
+          ? "difference"
+          : undefined,
     );
     if (!result.ok) {
       payOnceRef.current = false;
@@ -2328,7 +2499,11 @@ function BillingPricingPanel({
       payDealId,
       extraCompanyUsers,
       appliedCoupon?.code,
-      voluntaryUpgrade ? "plan" : undefined,
+      voluntaryUpgrade
+        ? "plan"
+        : requiredGap && requiredGap.due > 0
+          ? "difference"
+          : undefined,
     );
     if (!result.ok) {
       payOnceRef.current = false;
@@ -2373,7 +2548,7 @@ function BillingPricingPanel({
           </span>{" "}
           Monthly or yearly by card or ACH.{" "}
           {/* Each co-sponsor beyond 12 is $10. */}
-          Contact us for deals over $10M.
+          Contact us for deals over $50M.
         </p>
       </div>
 
@@ -2570,7 +2745,9 @@ function BillingPricingPanel({
             aria-labelledby="cp-billing-seats-label"
             aria-disabled={!membersEnabled}
           >
-            {CO_SPONSOR_OPTIONS.map((option) => {
+            {CO_SPONSOR_OPTIONS.filter(
+              (option) => showTwentyFive || option.id !== "25",
+            ).map((option) => {
               const selected = seatBand === option.id
               return (
                 <label
@@ -2584,11 +2761,17 @@ function BillingPricingPanel({
                     name="cp_billing_seats"
                     value={option.id}
                     checked={selected}
-                    disabled={!membersEnabled}
+                    disabled={
+                      !membersEnabled ||
+                      (requiredSeat != null &&
+                        seatTierRank(option.id) < seatTierRank(requiredSeat))
+                    }
                     aria-label={
-                      option.id === "10plus"
-                        ? "10 or more co-sponsors"
-                        : `${option.label} co-sponsors`
+                      option.id === "25"
+                        ? "25 or more co-sponsors"
+                        : option.id === "10plus"
+                          ? "11 to 24 co-sponsors"
+                          : `${option.label} co-sponsors`
                     }
                     onChange={() => setSeatBand(option.id)}
                   />
@@ -2604,9 +2787,11 @@ function BillingPricingPanel({
                 ? "Choose a billing cycle first to pick Co-Sponsors."
                 : seatBand == null
                   ? "Choose how many Co-Sponsors to include."
-                  : seatBand === "10"
-                    ? "6 to 10 co-sponsors use the 10 co-sponsor price."
-                    : "1 to 5 co-sponsors use the 5 co-sponsor price."}
+                  : seatBand === "25"
+                    ? "25 or more co-sponsors use the 25+ price."
+                    : seatBand === "10"
+                      ? "6 to 10 co-sponsors use the 10 co-sponsor price."
+                      : "1 to 5 co-sponsors use the 5 co-sponsor price."}
             </p>
           )}
         </div>
@@ -2614,6 +2799,8 @@ function BillingPricingPanel({
 
       <div className="cp_billing_plans">
         {DEAL_TIERS.filter((tier) => {
+          if (tier.id === "scale" && !showScale) return false;
+          if (tier.id === "enterprise" && !showEnterprise) return false;
           if (!wizardMode) return true;
           return tier.id === appropriatePlanId;
         }).map((tier) => {
@@ -2646,13 +2833,24 @@ function BillingPricingPanel({
             seatTierRank(displaySeat) >
               seatTierRank(selectedDeal ? catalogSeatBand(selectedDeal) : "5");
           const differentOption = higherPlan || higherSeat || cycleChanged;
+          const showRequiredDifference =
+            requiredGap != null &&
+            requiredGap.due > 0 &&
+            isAppropriate &&
+            displaySeat === (requiredSeat ?? displaySeat);
           const showUpgradeDifference =
-            Boolean(selectedDeal?.billed) && differentOption && !isCurrent;
-          const paidAlready = showUpgradeDifference
-            ? amountAlreadyPaidDollars(selectedDeal as CompanyDealBillingRow)
-            : null;
-          const differenceDue =
-            paidAlready == null ? null : Math.max(0, listPrice - paidAlready);
+            showRequiredDifference ||
+            (Boolean(selectedDeal?.billed) && differentOption && !isCurrent);
+          const paidAlready = showRequiredDifference
+            ? requiredGap.paid
+            : showUpgradeDifference
+              ? amountAlreadyPaidDollars(selectedDeal as CompanyDealBillingRow)
+              : null;
+          const differenceDue = showRequiredDifference
+            ? requiredGap.due
+            : paidAlready == null
+              ? null
+              : Math.max(0, listPrice - paidAlready);
           const chargeList = differenceDue ?? listPrice;
           const price =
             differenceDue != null && appliedCoupon
@@ -2843,8 +3041,8 @@ function BillingPricingPanel({
                         ? "Redirecting…"
                         : wizardMode && !planCardsEnabled
                           ? "Choose cycle and Co-Sponsors first"
-                          : wizardMode && selectedDeal?.needsCoGpUpgrade && isAppropriate
-                          ? "Update Co-Sponsors"
+                          : differenceDue != null && differenceDue > 0
+                          ? "Pay the difference"
                           : voluntaryUpgrade && differentOption && !isCurrent
                             ? "Update plan"
                             : otherPlanLocked && isAppropriate
@@ -2867,9 +3065,9 @@ function BillingPricingPanel({
         >
           <span className="cp_billing_plan_badge">Available now</span>
           <h4 className="cp_billing_plan_name">Custom</h4>
-          <p className="cp_billing_plan_tagline">
+          {/* <p className="cp_billing_plan_tagline">
             Above $50M or 25+ company users
-          </p>
+          </p> */}
           <div className="cp_billing_plan_price">
             <span className="cp_billing_plan_price_custom">Let&apos;s talk</span>
           </div>
@@ -2946,12 +3144,11 @@ function BillingPricingPanel({
       />
       <PlatformComplimentaryNoticeModal
         open={complimentaryNoticeOpen}
-        onClose={() => setComplimentaryNoticeOpen(false)}
-        untilDisplay={
-          selectedDeal
-            ? formatSaasBillingStartIsoDisplay(selectedDeal.saasBillingStartsAt)
-            : undefined
-        }
+        untilDisplay={complimentaryUntil}
+        onClose={() => {
+          setComplimentaryNoticeOpen(false);
+          setComplimentaryUntil(null);
+        }}
       />
     </>
   );
@@ -3141,7 +3338,9 @@ function DealMrrPaymentHistory({
   const includedNote =
     extra.extra === 0
       ? extra.included == null
-        ? "10+ co-sponsors are included in this plan. No per-Co-Sponsor add-on."
+        ? catalogSeatBand(deal) === "25"
+          ? "25+ co-sponsors are included in this plan. No per-Co-Sponsor add-on."
+          : "11 to 24 co-sponsors are included in this plan. No per-Co-Sponsor add-on."
         : `The ${extra.included} co-sponsors in this plan are included. No extra Co-Sponsor fee.`
       : null;
   const upgrade = upgradeDifferenceDollars(deal);
@@ -3231,7 +3430,13 @@ function DealMrrPaymentHistory({
           <tbody>
             <tr>
               <td>{formatCount(extra.count)}</td>
-              <td>{extra.included == null ? "10+" : extra.included}</td>
+              <td>
+                {extra.included == null
+                  ? catalogSeatBand(deal) === "25"
+                    ? "25+"
+                    : "10+"
+                  : extra.included}
+              </td>
               <td>{extra.extra}</td>
               <td className="cp_billing_mrr_amount">
                 {extra.extra > 0 && catalogPlanAmountDollars(deal) != null ? (
@@ -3809,12 +4014,7 @@ function BillingDealDetailsPanel({
       setPayError("Choose monthly or yearly billing first.");
       return;
     }
-    const seat =
-      row.suggestedSeatBand === "5" ||
-      row.suggestedSeatBand === "10" ||
-      row.suggestedSeatBand === "10plus"
-        ? row.suggestedSeatBand
-        : catalogSeatBand(row);
+    const seat = knownSeatBand(row.suggestedSeatBand) ?? catalogSeatBand(row);
     setUpgradeChoiceError("");
     setUpgradeChoiceBusy(null);
     setUpgradeChoice({
@@ -4002,11 +4202,7 @@ function BillingDealDetailsPanel({
     const cycle = billingCycleSelectValue(row.billingCycle);
     if (!payCompanyId || !cycle) return;
     const seatBand =
-      row.suggestedSeatBand === "5" ||
-      row.suggestedSeatBand === "10" ||
-      row.suggestedSeatBand === "10plus"
-        ? row.suggestedSeatBand
-        : catalogSeatBand(row);
+      knownSeatBand(row.suggestedSeatBand) ?? catalogSeatBand(row);
     differencePromptOpened.current = true;
     const opened = beginDifferencePay({
       row,
@@ -4244,14 +4440,20 @@ function BillingDealDetailsPanel({
         align: "center" as const,
         thClassName: "deals_th_align_center",
         tdClassName: "deals_td_align_center",
-        sortValue: (row) => billingCycleLabel(row.billingCycle).toLowerCase(),
+        sortValue: (row) =>
+          billingCycleLabel(
+            row.billingCycle || (dealPlanId(row) ? "monthly" : null),
+          ).toLowerCase(),
         cell: (row) => {
           const settingsLocked = dealBillingSettingsLocked(row);
-          const canEditCycle = canPay && row.billable === true;
+          const cycle =
+            row.billingCycle || (dealPlanId(row) ? "monthly" : null);
+          const canEditCycle =
+            canPay && (row.billable === true || row.payable === true);
           if (!canEditCycle) {
-            return billingCycleLabel(row.billingCycle);
+            return billingCycleLabel(cycle);
           }
-          const value = billingCycleSelectValue(row.billingCycle);
+          const value = billingCycleSelectValue(cycle);
           const busy = cycleBusyId === row.id;
           return (
             <select
@@ -4271,7 +4473,7 @@ function BillingDealDetailsPanel({
               onChange={(e) => {
                 const next = e.target.value;
                 if (next !== "monthly" && next !== "annually") return;
-                if (billingCycleSelectValue(row.billingCycle) === next) return;
+                if (billingCycleSelectValue(cycle) === next) return;
                 setCycleConfirm({ row, next });
               }}
             >
@@ -4324,7 +4526,7 @@ function BillingDealDetailsPanel({
                 "um_td_actions cp_billing_actions_col",
               cell: (row: CompanyDealBillingRow) => {
                 const canOfferUpgrade =
-                  !row.billed || catalogSeatBand(row) !== "10plus";
+                  !row.billed || catalogSeatBand(row) !== "25";
                 const canPayRow =
                   dealRowIsPayable(row) &&
                   (!row.billed || canOfferUpgrade);
@@ -5216,7 +5418,22 @@ export function CompanyBillingTab({
   const location = useLocation();
   const platformAdmin = isPlatformAdmin();
   const likelyManager = isCompanyAdmin() || platformAdmin;
-  const billingQuery = new URLSearchParams(location.search).get("billing");
+  const billingSearch = new URLSearchParams(location.search);
+  const billingQuery = billingSearch.get("billing");
+  const openedSeat = billingSearch.get("seat");
+  const offerSeat =
+    openedSeat === "10" || openedSeat === "10plus" || openedSeat === "25"
+      ? openedSeat
+      : null;
+  const openedTwentyFivePricing = offerSeat === "25";
+  const [sponsorTwentyFive, setSponsorTwentyFive] = useState(
+    () => openedTwentyFivePricing || sponsorOpenedTwentyFivePricing(),
+  );
+  useEffect(() => {
+    if (!openedTwentyFivePricing) return;
+    rememberSponsorOpenedTwentyFivePricing();
+    setSponsorTwentyFive(true);
+  }, [openedTwentyFivePricing]);
   const fromDealPayFlow =
     (billingQuery === "pay" || billingQuery === "upgrade") &&
     Boolean((focusDealId ?? "").trim());
@@ -5319,14 +5536,6 @@ export function CompanyBillingTab({
         setPaymentMethods([]);
       } else {
         refreshPaymentMethods();
-      }
-      if (
-        result.status.billingCycle === "annual" ||
-        result.status.billingCycle === "annually"
-      ) {
-        setBillingCycle("annually");
-      } else if (result.status.billingCycle === "monthly") {
-        setBillingCycle("monthly");
       }
     });
   }, [companyId, refreshPaymentMethods]);
@@ -5660,6 +5869,8 @@ export function CompanyBillingTab({
               initialDealName={fromDealPayFlow ? focusDealName : undefined}
               allowPayment={canCheckout}
               voluntaryUpgrade={billingQuery === "upgrade"}
+              offerTwentyFive={sponsorTwentyFive}
+              offerSeat={offerSeat}
             />
           ) : null}
         </div>

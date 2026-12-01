@@ -27,6 +27,9 @@ import {
   updateMyCommittedAmountForLpDeal,
   upsertDealLpInvestor,
 } from "../../services/deal/dealLpInvestor.service.js";
+import { isDealStageDraft } from "../../constants/deal-lifecycle/deal-stage.js";
+import { normalizeDealStatus } from "../../constants/deal-lifecycle/deal-status.js";
+import { getAddDealFormById } from "../../services/deal/dealForm.service.js";
 import {
   assertEligibleForNewDealRosterAdd,
   isDealRosterEligibilityError,
@@ -182,6 +185,22 @@ export async function postDealLpInvestor(
     );
     if (!(await assertDealIdInViewerScope(dealId, scope))) {
       res.status(404).json({ message: "Deal not found" });
+      return;
+    }
+
+    const deal = await getAddDealFormById(dealId);
+    if (deal && isDealStageDraft(deal.dealStage)) {
+      res.status(403).json({
+        message:
+          "Investors cannot be added while the deal is in Draft. Add general partners now, and add investors after the deal leaves Draft.",
+      });
+      return;
+    }
+    if (deal && normalizeDealStatus(deal.offeringStatus) === "closed") {
+      res.status(403).json({
+        message:
+          "This deal is closed. Investors cannot invest, and no new investors can be added.",
+      });
       return;
     }
 

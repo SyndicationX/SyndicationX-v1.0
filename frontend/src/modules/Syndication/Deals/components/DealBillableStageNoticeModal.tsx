@@ -113,9 +113,10 @@ export function DealBillableStageNoticeModal({
               <p className="deal_stage_modal_desc">
                 {platformSaasBillingHasStarted() ? (
                   <>
-                    Monthly SaaS (MRR) is due for Capital Raising and Asset
-                    Managing. This deal stays in Draft until payment is
-                    complete. After you pay, the stage changes to {label}.
+                    Monthly SaaS (MRR) is due for Asset Managing. This deal stays
+                in Draft until payment is complete. After you pay, the stage
+                changes to {label}. Capital Raising stays free until the
+                status moves to Open to Soft Commitment.
                   </>
                 ) : (
                   <>

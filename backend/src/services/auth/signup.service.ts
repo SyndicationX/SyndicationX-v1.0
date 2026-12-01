@@ -29,6 +29,7 @@ import {
   type PlatformSelfServeSignupKind,
 } from "../platform/platformSignupNotification.service.js";
 import { getAddDealFormById } from "../deal/dealForm.service.js";
+import { resolveDealInviteSignupCompany } from "../deal/dealMemberInviteToken.service.js";
 import { sendSignupSuccessEmail } from "./signupSuccessEmail.service.js";
 import {
   canonicalUsPhoneKey10,
@@ -249,6 +250,7 @@ export async function registerUser(
   let organizationIdFromInvite: string | undefined;
   let invitedRoleFromToken: string | undefined;
   let isDealMemberInvite = false;
+  let sponsorEntersOwnCompany = false;
   let dealInviteDealId: string | undefined;
   if (inviteToken && inviteToken.trim() !== "") {
     try {
@@ -291,12 +293,22 @@ export async function registerUser(
             message: "Invite link is invalid or has expired",
           };
         }
-        const fromInviteCompany = str(payload.companyName);
-        if (fromInviteCompany) {
-          companyName = fromInviteCompany;
-        }
-        organizationIdFromInvite = dealOrg;
         dealInviteDealId = dealId;
+        const companyPolicy = await resolveDealInviteSignupCompany(
+          dealId,
+          email,
+        );
+        // Their company, never the company that invited them.
+        sponsorEntersOwnCompany = true;
+        companyName = str(body.companyName);
+        organizationIdFromInvite = undefined;
+        if (companyPolicy.companyRequired && !companyName) {
+          return {
+            ok: false,
+            status: 400,
+            message: "Company name is required",
+          };
+        }
       } else {
         const fromInviteCompany = str(payload.companyName);
         if (fromInviteCompany) {
@@ -421,6 +433,20 @@ export async function registerUser(
     if (hasInvestorInviteRef) {
       roleForUser = INVESTOR;
       organizationId = undefined;
+    } else if (isDealMemberInvite && sponsorEntersOwnCompany && companyName) {
+      const companyResult = await ensureCompanyByName(companyName);
+      if (!companyResult.ok) {
+        return {
+          ok: false,
+          status: companyResult.status,
+          message: companyResult.message,
+        };
+      }
+      organizationId = companyResult.company.id;
+      companyName = str(companyResult.company.name) || companyName;
+      companyCreated = companyResult.created;
+      joinedExistingCompany = !companyResult.created;
+      roleForUser = companyResult.created ? COMPANY_ADMIN : COMPANY_USER;
     } else if (isDealMemberInvite) {
       roleForUser = DEAL_PARTICIPANT;
     } else if (!inviteToken?.trim() && selfServeSignupAs === SIGNUP_AS_INVESTOR) {

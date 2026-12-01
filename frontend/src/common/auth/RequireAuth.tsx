@@ -59,7 +59,7 @@ function AuthBootstrap() {
   return null;
 }
 
-/** Wait until this tab has a sign-in, including one copied from a duplicated tab. */
+/** Wait until this tab has its own sign-in. Another tab's sign-in is not copied here. */
 export function usePortalSessionGate(): "pending" | "in" | "out" {
   const [sessionGate, setSessionGate] = useState<"pending" | "in" | "out">(() =>
     sessionStorage.getItem(SESSION_BEARER_KEY)?.trim() ? "in" : "pending",

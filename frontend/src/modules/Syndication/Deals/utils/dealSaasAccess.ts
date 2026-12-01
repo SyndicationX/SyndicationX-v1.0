@@ -23,7 +23,11 @@ export type DealSaasPaywallDeal = {
 export function dealSaasBillingSettingsPath(
   dealId: string,
   dealName?: string,
-  options?: { billing?: "pay" | "upgrade" | "difference" },
+  options?: {
+    billing?: "pay" | "upgrade" | "difference"
+    /** Open pricing with this co-sponsor package selected. */
+    seat?: "10" | "10plus" | "25"
+  },
 ): string {
   const id = dealId.trim()
   const billing =
@@ -33,6 +37,13 @@ export function dealSaasBillingSettingsPath(
         ? "difference"
         : "pay"
   const params = new URLSearchParams({ billing })
+  if (
+    options?.seat === "10" ||
+    options?.seat === "10plus" ||
+    options?.seat === "25"
+  ) {
+    params.set("seat", options.seat)
+  }
   if (id) params.set("dealId", id)
   const name = String(dealName ?? "").trim()
   if (name) params.set("dealName", name)
