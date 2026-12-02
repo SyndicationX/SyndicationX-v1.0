@@ -1926,13 +1926,17 @@ export default function UserManagementPage({
                       colSpan={membersTableColSpan}
                       className="data_table_empty_members_cell data_table_members_loading_cell"
                       role="status"
-                      aria-label="Loading"
+                      aria-live="polite"
+                      aria-label="Loading users"
                     >
                       <div className="data_table_members_loading_inner">
                         <div
                           className="data_table_loader_spinner"
                           aria-hidden
                         />
+                        <p className="data_table_members_loading_label">
+                          Loading users…
+                        </p>
                       </div>
                     </td>
                   </tr>

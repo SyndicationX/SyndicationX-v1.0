@@ -28,7 +28,7 @@ export interface SyndicationDashboardSummary {
   totalCommittedDisplay: string
   contactsCount: number
   /**
-   * Platform admin: feedback from the selected organization.
+   * Platform admin: every submission.
    * Everyone else: feedback the signed-in user submitted.
    */
   reviewsCount: number

@@ -205,6 +205,12 @@ export function DealInvestNowPage() {
     import("@/modules/Syndication/Deals/api/lpInvestNowCommitmentApi").MyLpDealInvestNowCommitmentPayload | null
   >(null)
   const resumeStepAppliedRef = useRef("")
+  const [softCommitResumeBaseline, setSoftCommitResumeBaseline] = useState<{
+    savedUserProfileId: string
+    investorClassId: string
+    amount: string
+    fundingMethod: string
+  } | null>(null)
   const [documentsReadyProfileId, setDocumentsReadyProfileId] = useState("")
   const [dealInvestors, setDealInvestors] = useState<DealInvestorRow[]>([])
   const [submitting, setSubmitting] = useState(false)
@@ -401,16 +407,17 @@ export function DealInvestNowPage() {
     const openSavedStep =
       !phaseId ||
       (phaseId === "esignatures" && softCommittedResume && !esignWasSent)
+    const savedIdx = investNowStepIndexFromSavedProgress({
+      saved,
+      showQuestionnaire: questionnaireInFlow && !softCommitOnly,
+      visibleSections: softCommitOnly ? [] : visibleQuestionnaireSections,
+      questionnaireConfig,
+      esignWasSent,
+      softCommitOnly,
+    })
     const idx = openSavedStep
-      ? investNowStepIndexFromSavedProgress({
-          saved,
-          showQuestionnaire: questionnaireInFlow && !softCommitOnly,
-          visibleSections: softCommitOnly ? [] : visibleQuestionnaireSections,
-          questionnaireConfig,
-          esignWasSent,
-          softCommitOnly,
-        })
-      : investNowStepIndexForPhaseId(phaseId, flowSteps)
+      ? savedIdx
+      : Math.min(investNowStepIndexForPhaseId(phaseId, flowSteps), savedIdx)
     setStepIndex(Math.min(idx, Math.max(0, flowSteps.length - 1)))
     resumeStepAppliedRef.current = flowKey
   }, [
@@ -726,6 +733,77 @@ export function DealInvestNowPage() {
       cancelled = true
     }
   }, [entryMode, dealId, loading, resumeScope, bookProfileRows, bookAddresses, investorClasses, selectableInvestorClasses])
+
+  useEffect(() => {
+    if (entryMode !== "resume" || softCommitResumeBaseline) return
+    if (resumeLoading || loading || bookLoading) return
+    const saved = resumeSavedRef.current
+    if (!saved) return
+
+    const profileRow = savedUserProfileId.trim()
+      ? bookProfileRows.find((p) => p.id === savedUserProfileId.trim())
+      : undefined
+    const expectedProfileId = profileRow
+      ? commitmentProfileIdFromBookProfile(profileRow) ||
+        String(saved.profileId ?? "").trim()
+      : String(saved.profileId ?? "").trim()
+    if (expectedProfileId && profileId.trim() !== expectedProfileId) return
+
+    const savedClass = String(saved.investorClass ?? "").trim()
+    if (savedClass && selectableInvestorClasses.length > 0) {
+      const resolved = resolveDealInvestorClassId(
+        selectableInvestorClasses,
+        savedClass,
+      )
+      if (resolved && selectedInvestorClassId.trim() !== resolved) return
+    }
+
+    setSoftCommitResumeBaseline({
+      savedUserProfileId: savedUserProfileId.trim(),
+      investorClassId: selectedInvestorClassId.trim(),
+      amount,
+      fundingMethod: fundingMethod.trim(),
+    })
+  }, [
+    amount,
+    bookLoading,
+    bookProfileRows,
+    entryMode,
+    fundingMethod,
+    loading,
+    profileId,
+    resumeLoading,
+    savedUserProfileId,
+    selectableInvestorClasses,
+    selectedInvestorClassId,
+    softCommitResumeBaseline,
+  ])
+
+  const softCommitSaveUnchanged = useMemo(() => {
+    if (entryMode !== "resume" || !softCommitOnly || !softCommitResumeBaseline) {
+      return false
+    }
+    const savedAmount = parseMoneyDigits(softCommitResumeBaseline.amount)
+    const currentAmount = parseMoneyDigits(amount)
+    const amountSame =
+      Number.isFinite(savedAmount) && Number.isFinite(currentAmount)
+        ? Math.abs(savedAmount - currentAmount) < 0.001
+        : !Number.isFinite(savedAmount) && !Number.isFinite(currentAmount)
+    return (
+      amountSame &&
+      softCommitResumeBaseline.savedUserProfileId === savedUserProfileId.trim() &&
+      softCommitResumeBaseline.investorClassId === selectedInvestorClassId.trim() &&
+      softCommitResumeBaseline.fundingMethod === fundingMethod.trim()
+    )
+  }, [
+    amount,
+    entryMode,
+    fundingMethod,
+    savedUserProfileId,
+    selectedInvestorClassId,
+    softCommitOnly,
+    softCommitResumeBaseline,
+  ])
 
   const w9NameSourceRef = useRef({ profileId: "", appliedName: "" })
   const questionnaireEditedRef = useRef(false)
@@ -2085,6 +2163,7 @@ export function DealInvestNowPage() {
   ])
 
   const onSaveSoftCommitment = useCallback(async () => {
+    if (softCommitSaveUnchanged) return
     const nextFieldErrors = validateInvestNowInvestmentFields({
       amount,
       fundingMethod,
@@ -2117,6 +2196,7 @@ export function DealInvestNowPage() {
     reportInvestNowFieldValidation,
     saveDraftForMissingEsign,
     goToPendingInvestments,
+    softCommitSaveUnchanged,
   ])
 
   const onEsignSignedComplete = useCallback(
@@ -2524,7 +2604,12 @@ export function DealInvestNowPage() {
                   <button
                     type="button"
                     className="um_btn_primary"
-                    disabled={submitting}
+                    disabled={submitting || softCommitSaveUnchanged}
+                    title={
+                      softCommitSaveUnchanged
+                        ? "Change the commitment before saving again"
+                        : undefined
+                    }
                     onClick={() => void onSaveSoftCommitment()}
                   >
                     {submitting ? (
@@ -2663,14 +2748,16 @@ export function DealInvestNowPage() {
                   className="um_btn_primary"
                   disabled={
                     softCommitOnly
-                      ? submitting
+                      ? submitting || softCommitSaveUnchanged
                       : submitting ||
                         esignLoading ||
                         investorSignatureStillRequired
                   }
                   title={
                     softCommitOnly
-                      ? undefined
+                      ? softCommitSaveUnchanged
+                        ? "Change the commitment before saving again"
+                        : undefined
                       : investorSignatureStillRequired
                         ? "Sign the documents before finishing"
                         : undefined

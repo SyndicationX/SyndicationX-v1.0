@@ -99,7 +99,7 @@ function SyndicatingDashboard() {
           }
           hintTitle={
             isPlatformAdmin()
-              ? "Feedback submitted by people in the selected organization."
+              ? "Every feedback submission, across all organizations."
               : "Feedback you have submitted."
           }
         />

@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { DealAvatarIconRing } from "../../../common/components/entity-avatar/EntityAvatarNameCell"
-import { useCallback, useEffect, useId, useMemo, useState } from "react"
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import {
   peekCachedResource,
@@ -297,6 +297,12 @@ function DealsSuspendAllConfirmModal({
   )
 }
 
+function readDealCreatedId(state: unknown): string {
+  if (!state || typeof state !== "object") return ""
+  const id = (state as { dealCreatedId?: unknown }).dealCreatedId
+  return typeof id === "string" ? id.trim() : ""
+}
+
 export type DealsListPageContext = "syndicating" | "investing"
 
 export type InvestingDealsArchiveView = "active" | "archived"
@@ -383,6 +389,7 @@ export function DealsListPage({
   const {
     data: loadedDeals,
     isLoading: dealsLoading,
+    isRefreshing: dealsRefreshing,
     reload: reloadDeals,
   } = useCachedResource({
     key: dealsResourceKey,
@@ -539,7 +546,85 @@ export function DealsListPage({
     query,
   ])
 
+  const dealCreatedId = readDealCreatedId(location.state)
+  const dealCreatedReloadSeen = useRef(false)
+  const dealCreatedToastFor = useRef("")
 
+  useEffect(() => {
+    dealCreatedReloadSeen.current = false
+    dealCreatedToastFor.current = ""
+    if (!dealCreatedId || dealsListContext !== "syndicating") return
+    reloadDeals()
+  }, [dealCreatedId, dealsListContext, reloadDeals])
+
+  useEffect(() => {
+    if (!dealCreatedId || dealsListContext !== "syndicating") return
+    if (dealsLoading || dealsRefreshing) {
+      dealCreatedReloadSeen.current = true
+      return
+    }
+    if (!dealCreatedReloadSeen.current) return
+    const created = rows.find((row) => row.id === dealCreatedId)
+    if (!created) {
+      const listSettledWithoutDeal =
+        loadedDeals != null &&
+        !loadedDeals.some((row) => row.id === dealCreatedId)
+      if (!listSettledWithoutDeal) return
+      if (dealCreatedToastFor.current === dealCreatedId) return
+      dealCreatedToastFor.current = dealCreatedId
+      toast.success("Deal created")
+      navigate(
+        { pathname: location.pathname, search: location.search },
+        { replace: true, state: null },
+      )
+      return
+    }
+    const createdTab: DealsListTab = created.archived
+      ? "archives"
+      : isViewOnlyDeal(created)
+        ? "view_only"
+        : "deals"
+    if (activeTab !== createdTab) {
+      setActiveTab(createdTab)
+      return
+    }
+    if (
+      query.trim() &&
+      !displayRows.some((row) => row.id === dealCreatedId)
+    ) {
+      handleDealsQueryChange("")
+      return
+    }
+    if (!displayRows.some((row) => row.id === dealCreatedId)) return
+    const index = displayRows.findIndex((row) => row.id === dealCreatedId)
+    const page = Math.floor(Math.max(index, 0) / dealsPageSize) + 1
+    if (dealsPage !== page) {
+      setDealsPage(page)
+      return
+    }
+    if (dealCreatedToastFor.current === dealCreatedId) return
+    dealCreatedToastFor.current = dealCreatedId
+    toast.success("Deal created")
+    navigate(
+      { pathname: location.pathname, search: location.search },
+      { replace: true, state: null },
+    )
+  }, [
+    activeTab,
+    dealCreatedId,
+    dealsListContext,
+    dealsLoading,
+    dealsPage,
+    dealsPageSize,
+    dealsRefreshing,
+    displayRows,
+    loadedDeals,
+    location.pathname,
+    location.search,
+    navigate,
+    query,
+    rows,
+  ])
 
   useEffect(() => {
     const totalPages = Math.max(

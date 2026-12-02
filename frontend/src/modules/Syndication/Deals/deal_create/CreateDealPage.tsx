@@ -1119,14 +1119,20 @@ export function CreateDealPage() {
       setStageConfirmedInSession(null)
       setPendingStageFormValue("")
       setStageChangeModalOpen(false)
-      toast.success(persistedId ? "Deal updated" : "Deal created")
       if (!editDealId) {
         clearCreateDealDraft()
         setBackendDealId(null)
         backendDealIdRef.current = null
       }
       notifyDealsListRefetch()
-      navigate(postSavePath)
+      if (!editDealId) {
+        navigate("/deals", {
+          state: { dealCreatedId: targetDealId ?? "" },
+        })
+      } else {
+        toast.success("Deal updated")
+        navigate(postSavePath)
+      }
     } catch (e) {
       toast.error(
         e instanceof Error ? e.message : "Could not save deal.",

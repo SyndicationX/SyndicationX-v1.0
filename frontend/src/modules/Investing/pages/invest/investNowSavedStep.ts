@@ -32,14 +32,11 @@ function stepIndex(
   return idx >= 0 ? idx : 0
 }
 
-function resumedQuestionnaireAnswers(
+/** Answers saved on this investment. Prior-deal answers are prefill only. */
+function commitmentQuestionnaireAnswers(
   saved: MyLpDealInvestNowCommitmentPayload,
 ): Record<string, string> {
-  const current = saved.questionnaireAnswers ?? {}
-  if (Object.values(current).some((value) => String(value ?? "").trim())) {
-    return current
-  }
-  return saved.priorQuestionnaireAnswers ?? {}
+  return saved.questionnaireAnswers ?? {}
 }
 
 function isSoftCommittedStatus(status: string | null | undefined): boolean {
@@ -122,6 +119,9 @@ export function investNowStepIndexFromSavedProgress(params: {
     return stepIndex(flowSteps, "investment")
   }
 
+  const questionnaireStep = firstIncompleteQuestionnaireStep(params, flowSteps)
+  if (questionnaireStep != null) return questionnaireStep
+
   if (
     params.esignWasSent ||
     isReadyToSignStatus(params.saved.status) ||
@@ -131,41 +131,12 @@ export function investNowStepIndexFromSavedProgress(params: {
   }
 
   /**
-   * Soft commitment already saved the profile and amount. Open to Investment
-   * continues at the questionnaire, or the W-9 when that deal has none.
+   * Soft commitment already saved the profile and amount. Continue at the W-9
+   * when this deal has no questionnaire, or after the questionnaire is filled.
    * A profile-prefilled W-9 is not a completed W-9.
    */
   if (softCommitted) {
-    if (params.showQuestionnaire && params.visibleSections.length > 0) {
-      const answers = resumedQuestionnaireAnswers(params.saved)
-      for (const section of params.visibleSections) {
-        if (
-          questionnaireSectionIsIncomplete({
-            sectionId: section.id,
-            answers,
-            questionnaireConfig: params.questionnaireConfig,
-          })
-        ) {
-          return stepIndex(flowSteps, "questionnaire", section.id)
-        }
-      }
-    }
     return stepIndex(flowSteps, "w9")
-  }
-
-  if (params.showQuestionnaire) {
-    const answers = resumedQuestionnaireAnswers(params.saved)
-    for (const section of params.visibleSections) {
-      if (
-        questionnaireSectionIsIncomplete({
-          sectionId: section.id,
-          answers,
-          questionnaireConfig: params.questionnaireConfig,
-        })
-      ) {
-        return stepIndex(flowSteps, "questionnaire", section.id)
-      }
-    }
   }
 
   if (hasW9NameAddress(params.saved.w9Form)) {
@@ -173,4 +144,39 @@ export function investNowStepIndexFromSavedProgress(params: {
   }
 
   return stepIndex(flowSteps, "w9")
+}
+
+/**
+ * First questionnaire section this investor has not finished on this deal.
+ * Answers copied from an earlier investment do not count as filled.
+ */
+function firstIncompleteQuestionnaireStep(
+  params: {
+    saved: MyLpDealInvestNowCommitmentPayload
+    showQuestionnaire: boolean
+    visibleSections: VisibleQuestionnaireSection[]
+    questionnaireConfig: InvestorQuestionnaireConfig | null
+  },
+  flowSteps: InvestNowFlowStep[],
+): number | null {
+  if (!params.showQuestionnaire || params.visibleSections.length === 0) return null
+  const answers = commitmentQuestionnaireAnswers(params.saved)
+  const anySaved = Object.values(answers).some((value) =>
+    String(value ?? "").trim(),
+  )
+  if (!anySaved) {
+    return stepIndex(flowSteps, "questionnaire", params.visibleSections[0]?.id)
+  }
+  for (const section of params.visibleSections) {
+    if (
+      questionnaireSectionIsIncomplete({
+        sectionId: section.id,
+        answers,
+        questionnaireConfig: params.questionnaireConfig,
+      })
+    ) {
+      return stepIndex(flowSteps, "questionnaire", section.id)
+    }
+  }
+  return null
 }

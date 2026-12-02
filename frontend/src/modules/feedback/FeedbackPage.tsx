@@ -96,7 +96,7 @@ export default function FeedbackPage() {
   const admin = isPlatformAdmin()
   const [searchParams, setSearchParams] = useSearchParams()
   const viewId = searchParams.get("view")?.trim() || ""
-  const [formOpen, setFormOpen] = useState(!admin && !viewId)
+  const [formOpen, setFormOpen] = useState(!viewId)
   const [editItem, setEditItem] = useState<FeedbackItem | null>(null)
   const sponsorCanEditPending = canEditOwnPendingFeedback()
   const [tab, setTab] = useState<FeedbackStatus>("Pending")

@@ -10,7 +10,7 @@ const DATABASE_PORT = process.env.DATABASE_PORT ?? "5432";
 const DATABASE_NAME = process.env.DATABASE_NAME ?? "syndicationx_db";
 // const DATABASE_NAME = process.env.DATABASE_NAME ?? "26Nov_syndicationx";
 // const DATABASE_NAME = process.env.DATABASE_NAME ?? "23Nov_SyndicationX_db";
-// const DATABASE_NAME = process.env.DATABASE_NAME ?? "17Nov_syndicationx";
+// const DATABASE_NAME = process.env.DATABASE_NAME ?? "02Dec_syndicationx_db";
 
 const DATABASE_URI = `postgresql://${DATABASE_USER}:${DATABASE_PASSWORD}@${DATABASE_HOST}:${DATABASE_PORT}/${DATABASE_NAME}`;
 

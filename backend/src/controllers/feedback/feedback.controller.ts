@@ -9,7 +9,6 @@ import {
   isPlatformAdminRole,
 } from "../../constants/roles.js";
 import { viewerIsDealSponsorOnAnyDeal } from "../../services/deal/dealMemberScope.service.js";
-import { requestedOrganizationIdFromRequest } from "../../services/org/orgResolution.service.js";
 import { listDealIdsFromSponsorDealMemberForEmail } from "../../services/investing/lpInvestorAccess.service.js";
 import {
   FEEDBACK_STATUS_PENDING,
@@ -212,7 +211,7 @@ export async function getPendingFeedbackCountHandler(
   try {
     const platformAdmin = isPlatformAdminRole(actorRole(ctx.actor, ctx.jwtUser));
     const pendingCount = platformAdmin
-      ? await countPendingFeedback(requestedOrganizationIdFromRequest(req))
+      ? await countPendingFeedback(null)
       : await countPendingFeedbackForUser(ctx.actor.id);
     res.status(200).json({ pendingCount });
   } catch (err) {
@@ -379,10 +378,9 @@ export async function getFeedbackListHandler(
 
   try {
     const status = parseStatus(req.query.status);
-    const organizationId = requestedOrganizationIdFromRequest(req);
     const pageQuery = parsePageQuery(req, { defaultSortId: "createdAt" });
     if (!pageQuery.paginated) {
-      const items = await listFeedbackForAdmin(status, organizationId);
+      const items = await listFeedbackForAdmin(status, null);
       res.status(200).json({ items, ...pageEnvelope(pageQuery, items.length) });
       return;
     }
@@ -394,9 +392,9 @@ export async function getFeedbackListHandler(
         sortDir: pageQuery.sortDir,
         limit: pageQuery.pageSize,
         offset: pageQuery.offset,
-        organizationId,
+        organizationId: null,
       }),
-      countFeedbackByStatus(pageQuery.search, organizationId),
+      countFeedbackByStatus(pageQuery.search, null),
     ]);
     res
       .status(200)
@@ -483,9 +481,7 @@ export async function getMyFeedbackAlertsHandler(
     const items = await listFeedbackAlertsForUser({
       userId: ctx.actor.id,
       isPlatformAdmin: platformAdmin,
-      organizationId: platformAdmin
-        ? requestedOrganizationIdFromRequest(req)
-        : null,
+      organizationId: null,
     });
     res.status(200).json({ items });
   } catch (err) {
